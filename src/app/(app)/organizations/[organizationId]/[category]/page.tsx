@@ -11,6 +11,7 @@ import { ViewHeader } from '@/components/shell/view-header';
 import { TabNav } from '@/components/shell/tab-nav';
 import { CategoryActions } from '@/components/shell/category-actions';
 import { DocumentsActions } from '@/components/shell/documents-actions';
+import { DocumentsLayoutSwitch, DocumentsLayoutToggle } from '@/components/documents-gallery';
 import { maxUploadBytes } from '@/lib/documents/limits';
 import { importSpecFor, templateFor } from '@/lib/import/specs';
 import { isClientRole } from '@/lib/ui/roles';
@@ -611,12 +612,17 @@ export default async function CategoryPage({
         }
         title={'folder' in data && data.folder ? data.folder.name : category.label}
         actions={
-          canWrite && category.source === 'attachment' ? (
-            <DocumentsActions
-              organizationId={organizationId}
-              folderId={'folder' in data && data.folder ? data.folder.id : null}
-              maxBytes={maxUploadBytes()}
-            />
+          category.source === 'attachment' ? (
+            <>
+              <DocumentsLayoutToggle />
+              {canWrite && (
+                <DocumentsActions
+                  organizationId={organizationId}
+                  folderId={'folder' in data && data.folder ? data.folder.id : null}
+                  maxBytes={maxUploadBytes()}
+                />
+              )}
+            </>
           ) : canWrite ? (
             <CategoryActions
               organizationId={organizationId}
@@ -647,6 +653,16 @@ export default async function CategoryPage({
         tabs={tabs}
         activeHref={view === 'all' ? `${base}/${category.slug}` : `${base}/${category.slug}?view=${view}`}
       />
+      {/*
+        Documents can also be shown as pictures (the List / Pictures switch in
+        the header). Everywhere else, and in List, the grid passes through.
+      */}
+      <DocumentsLayoutSwitch
+        enabled={category.source === 'attachment'}
+        records={data.records}
+        total={data.total}
+        emptyMessage={`No ${category.label.toLowerCase()} recorded for this client yet.`}
+      >
       <CategoryGrid
         records={data.records}
         /*
@@ -687,6 +703,7 @@ export default async function CategoryPage({
         // show, so they would be a dash on every row; its dates replace them.
         omitColumns={category.source === 'domain' ? ['secondary', 'extra'] : undefined}
       />
+      </DocumentsLayoutSwitch>
     </>
   );
 }
