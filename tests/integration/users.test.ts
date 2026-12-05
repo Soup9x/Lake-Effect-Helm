@@ -28,6 +28,7 @@ import {
 
 import { GET as listUsers, POST as inviteUser } from '../../src/app/api/users/route';
 import { DELETE as revokeUser, PATCH as patchUser } from '../../src/app/api/users/[userId]/route';
+import { POST as restoreUser } from '../../src/app/api/users/[userId]/restore/route';
 
 let h: Harness;
 let currentUser: SessionUser | null = null;
@@ -368,5 +369,116 @@ describe('PATCH and DELETE /api/users/[userId] — lockout', () => {
     } finally {
       await sql2.end({ timeout: 5 });
     }
+  });
+});
+
+describe('revoked people — restore and add again', () => {
+  const ID = '1b000000-0000-0000-0000-0000000000ee';
+
+  async function makeRevoked(roleKey = 'tier1'): Promise<void> {
+    const sql = superuserSql();
+    try {
+      await sql`
+        INSERT INTO app_user (id, email, name)
+        VALUES (${ID}::uuid, 'gone@northwind.test', 'Gone')
+        ON CONFLICT (email) DO NOTHING
+      `;
+      await sql`DELETE FROM membership WHERE user_id = ${ID}::uuid`;
+      await sql`
+        INSERT INTO membership (tenant_id, user_id, role_key, org_scope_all, status, revoked_at, revoked_reason, expires_at)
+        VALUES (${IDS.tenant1}::uuid, ${ID}::uuid, ${roleKey}, true, 'revoked', now(), 'left', now() - interval '1 day')
+      `;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+
+  async function membership() {
+    const sql = superuserSql();
+    try {
+      const [row] = await sql<{ status: string; revoked_at: Date | null; revoked_reason: string | null; role_key: string; expires_at: Date | null }[]>`
+        SELECT status::text, revoked_at, revoked_reason, role_key, expires_at
+        FROM membership WHERE tenant_id = ${IDS.tenant1}::uuid AND user_id = ${ID}::uuid
+      `;
+      return row!;
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  }
+
+  it('restores a revoked membership with its old role, and clears a past expiry', async () => {
+    await makeRevoked();
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const response = await restoreUser(
+      request(`/api/users/${ID}/restore`, { method: 'POST' }),
+      withParams({ userId: ID }),
+    );
+    expect(response.status).toBe(200);
+    const row = await membership();
+    expect(row.status).toBe('active');
+    expect(row.revoked_at).toBeNull();
+    expect(row.revoked_reason).toBeNull();
+    expect(row.role_key).toBe('tier1');
+    expect(row.expires_at).toBeNull();
+  });
+
+  it('refuses to restore somebody who is not revoked', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const response = await restoreUser(
+      request(`/api/users/${IDS.tech1}/restore`, { method: 'POST' }),
+      withParams({ userId: IDS.tech1 }),
+    );
+    expect(response.status).toBe(400);
+  });
+
+  it('refuses a restore by somebody the old role outranks', async () => {
+    await makeRevoked('super_admin');
+    await setTechRole('tier3');
+    try {
+      asUser(IDS.tech1, 'tech1@northwind.test');
+      const response = await restoreUser(
+        request(`/api/users/${ID}/restore`, { method: 'POST' }),
+        withParams({ userId: ID }),
+      );
+      expect(response.status).toBe(403);
+      expect((await membership()).status).toBe('revoked');
+    } finally {
+      await setTechRole('tier1');
+    }
+  });
+
+  it('adds a revoked person again, reusing their row with the new role', async () => {
+    await makeRevoked();
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const response = await inviteUser(
+      post('/api/users', { email: 'gone@northwind.test', roleKey: 'tier2', orgScopeAll: true, signIn: 'sso', notify: false }),
+    );
+    expect(response.status).toBe(200);
+    const result = await body(response);
+    expect(result.userId).toBe(ID);
+    expect(result.rejoined).toBe(true);
+    const row = await membership();
+    expect(row.status).toBe('active');
+    expect(row.revoked_at).toBeNull();
+    expect(row.role_key).toBe('tier2');
+  });
+
+  it('still refuses adding somebody who has access now', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const response = await inviteUser(
+      post('/api/users', { email: 'gone@northwind.test', roleKey: 'tier1', orgScopeAll: true, signIn: 'sso', notify: false }),
+    );
+    expect(response.status).toBe(409);
+  });
+
+  it('will not PATCH a revoked row back to active behind restore\'s back', async () => {
+    await makeRevoked();
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const response = await patchUser(
+      patch(`/api/users/${ID}`, { status: 'active' }),
+      withParams({ userId: ID }),
+    );
+    expect(response.status).toBe(400);
+    expect((await membership()).status).toBe('revoked');
   });
 });
