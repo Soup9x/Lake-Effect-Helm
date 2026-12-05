@@ -168,6 +168,14 @@ CMD ["node_modules/.bin/tsx", "db/migrate.ts"]
 # -----------------------------------------------------------------------------
 FROM migrate AS backup
 USER root
-RUN apk add --no-cache postgresql16-client tar
+# The client matching the server (postgres:16-alpine) when Alpine still ships
+# it, otherwise the next one up. node:26-alpine moved to an Alpine release
+# without postgresql16-client by December 2026, which broke this build. A newer
+# pg_dump reads an older server, and its dumps of a 16 server restore into 16,
+# so a later client is safe here; an older one would not be. `pg_dump
+# --version` fails the build if none of them installed.
+RUN apk add --no-cache tar \
+ && for v in 16 17 18; do apk add --no-cache "postgresql$v-client" && break; done \
+ && pg_dump --version
 USER helm
 CMD ["node_modules/.bin/tsx", "scripts/backup.ts"]
