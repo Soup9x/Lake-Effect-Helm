@@ -31,13 +31,13 @@ export function esc(value: unknown): string {
 const LIGHT = `
   --bg: oklch(99% 0.002 250); --card: oklch(100% 0 0); --sunken: oklch(96.5% 0.004 250);
   --line: oklch(91% 0.006 250); --ink: oklch(24% 0.012 250); --muted: oklch(50% 0.012 250);
-  --faint: oklch(63% 0.010 250); --brand: oklch(48% 0.13 235);
+  --faint: oklch(63% 0.010 250); --brand: oklch(54% 0.16 45);
   --ok: oklch(55% 0.13 155); --warn: oklch(62% 0.14 70); --danger: oklch(55% 0.20 27);
   --danger-tint: oklch(96% 0.03 27); --warn-tint: oklch(96.5% 0.04 80);`;
 const DARK = `
   --bg: oklch(18% 0.008 250); --card: oklch(22% 0.009 250); --sunken: oklch(15% 0.007 250);
   --line: oklch(30% 0.010 250); --ink: oklch(93% 0.006 250); --muted: oklch(72% 0.010 250);
-  --faint: oklch(58% 0.010 250); --brand: oklch(70% 0.12 235);
+  --faint: oklch(58% 0.010 250); --brand: #F26B1D;
   --ok: oklch(70% 0.13 155); --warn: oklch(78% 0.13 80); --danger: oklch(68% 0.18 27);
   --danger-tint: oklch(28% 0.06 27); --warn-tint: oklch(29% 0.05 80);`;
 

@@ -255,7 +255,7 @@ function FilterChip({
       href={href}
       className={
         active
-          ? 'rounded-full border border-transparent bg-brand px-3 py-1 text-xs font-medium text-on-brand'
+          ? 'rounded-full border border-transparent bg-brand-fill px-3 py-1 text-xs font-medium text-on-brand'
           : 'rounded-full border border-border px-3 py-1 text-xs text-ink-muted hover:border-border-strong hover:text-ink'
       }
     >
