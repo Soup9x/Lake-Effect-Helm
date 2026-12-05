@@ -118,7 +118,7 @@ export function ColumnMenu({
           {/* A count, not just a dot: "why is the Updated column missing" is
               answered before somebody goes looking for a bug. */}
           {hiddenCount > 0 && (
-            <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-brand text-[10px] font-medium text-on-brand">
+            <span className="absolute -right-1 -top-1 grid size-4 place-items-center rounded-full bg-brand-fill text-[10px] font-medium text-on-brand">
               {hiddenCount}
             </span>
           )}

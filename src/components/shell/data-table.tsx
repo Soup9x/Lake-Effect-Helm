@@ -211,7 +211,7 @@ export function DataTable<T extends GridRow>({
       const chip = document.createElement('div');
       chip.textContent = `${ids.length} items`;
       chip.style.cssText =
-        'position:absolute;top:-1000px;padding:4px 10px;border-radius:9999px;background:#2563eb;color:#fff;font:600 12px system-ui';
+        'position:absolute;top:-1000px;padding:4px 10px;border-radius:9999px;background:#F26B1D;color:#16181D;font:600 12px system-ui';
       document.body.appendChild(chip);
       event.dataTransfer.setDragImage(chip, 10, 10);
       setTimeout(() => chip.remove(), 0);

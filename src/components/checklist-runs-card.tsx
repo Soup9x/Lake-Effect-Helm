@@ -77,7 +77,7 @@ export function ChecklistRunsCard({
               className={cn(
                 'rounded-full border px-3 py-1 text-xs',
                 tab === key
-                  ? 'border-transparent bg-brand font-medium text-on-brand'
+                  ? 'border-transparent bg-brand-fill font-medium text-on-brand'
                   : 'border-border text-ink-muted hover:border-border-strong hover:text-ink',
               )}
             >
