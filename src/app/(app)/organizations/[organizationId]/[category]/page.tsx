@@ -394,7 +394,7 @@ export default async function CategoryPage({
      * same page. The folder's own path is the header's trail.
      */
     const current = typeof search.folder === 'string' && isUuid(search.folder) ? search.folder : null;
-    const [here, folders, docs, pages, totalRows] = await Promise.all([
+    const [here, folders, docs, pages, totalRows, allFolders] = await Promise.all([
       current
         ? tx<{ id: string; name: string; path: string[]; parent_id: string | null }[]>`
             SELECT f.id, f.name, helm.document_folder_path(f.id) AS path, f.parent_id
@@ -447,6 +447,12 @@ export default async function CategoryPage({
               + (SELECT count(*) FROM document_page WHERE organization_id = ${organizationId}::uuid
                    AND deleted_at IS NULL ${includeArchived ? tx`` : tx`AND archived_at IS NULL`}))::text AS n
       `,
+      // Every folder of the client, for Move to… and Paste: a destination can
+      // be anywhere in the tree, not only beside or below this folder.
+      tx<{ id: string; name: string; parent_id: string | null; is_internal_only: boolean }[]>`
+        SELECT id, name, parent_id, is_internal_only FROM document_folder
+        WHERE organization_id = ${organizationId}::uuid
+      `,
     ]);
     if (current && here.length === 0) return null;
 
@@ -455,6 +461,9 @@ export default async function CategoryPage({
       actorRoleRank,
       total: Number(totalRows[0]?.n ?? 0),
       folder: here[0] ? { id: here[0].id, name: here[0].name, path: here[0].path, parentId: here[0].parent_id } : null,
+      folderTree: allFolders.map((f) => ({
+        id: f.id, name: f.name, parentId: f.parent_id, isInternalOnly: f.is_internal_only,
+      })),
       records: [
         ...folders.map<CategoryRecord>((f) => ({
           id: f.id,
@@ -682,6 +691,20 @@ export default async function CategoryPage({
               : category.source === 'contact' || category.source === 'site' || category.source === 'attachment'
                 ? [{ key: 'tags', header: 'Tags' }]
                 : []
+        }
+        documents={
+          category.source === 'attachment' && 'folderTree' in data
+            ? {
+                organizationId,
+                currentFolderId: data.folder?.id ?? null,
+                folders: data.folderTree,
+                upHref: data.folder
+                  ? data.folder.parentId
+                    ? `${base}/documents?folder=${data.folder.parentId}`
+                    : `${base}/documents`
+                  : null,
+              }
+            : undefined
         }
         // A domain has no username or vault entry for those two columns to
         // show, so they would be a dash on every row; its dates replace them.

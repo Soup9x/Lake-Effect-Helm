@@ -2,7 +2,7 @@
 
 import { useCallback, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Archive, ArchiveRestore, CopyPlus, FileDown, Loader2, Tag, Trash2, X } from 'lucide-react';
+import { AlertTriangle, Archive, ArchiveRestore, CopyPlus, FileDown, FolderInput, Loader2, Scissors, Tag, Trash2, X } from 'lucide-react';
 import { useDismissable } from '@/lib/ui/use-dismissable';
 import { apiFetch } from '@/lib/ui/api';
 import { withStepUp } from '@/lib/ui/step-up';
@@ -47,6 +47,8 @@ export function BulkBar({
   archived = false,
   copyable = false,
   deletable = false,
+  move,
+  moveOnly = false,
 }: {
   target: BulkTarget;
   ids: string[];
@@ -61,6 +63,13 @@ export function BulkBar({
    * their own vault. The server decides either way.
    */
   deletable?: boolean;
+  /** Documents: Move to… and Cut, handled by the list (see document-move.tsx). */
+  move?: { onMoveTo: () => void; onCut: () => void } | undefined;
+  /**
+   * The selection includes folders, which can be moved and nothing else from
+   * here: a folder has no tags, no archive and no export of its own.
+   */
+  moveOnly?: boolean;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
@@ -68,9 +77,9 @@ export function BulkBar({
   const [done, setDone] = useState<string | null>(null);
   const [, startTransition] = useTransition();
 
-  const noun = NOUNS[target];
+  const noun = moveOnly ? 'item' : NOUNS[target];
   // The person's own vault has no tags, no archive and no export.
-  const managed = target !== 'vault';
+  const managed = target !== 'vault' && !moveOnly;
   const label = `${ids.length} ${noun}${ids.length === 1 ? '' : 's'} selected`;
 
   async function post(path: string, body: unknown, verb: string) {
@@ -110,6 +119,25 @@ export function BulkBar({
       <div className="flex flex-wrap items-center gap-2 rounded-full border border-border-strong bg-surface-raised px-3 py-2 shadow-lg">
         <span className="px-1 text-sm font-medium text-ink">{label}</span>
 
+        {move && (
+          <>
+            <Button variant="secondary" size="sm" disabled={busy !== null} onClick={move.onMoveTo}>
+              <FolderInput className="size-4" aria-hidden />
+              Move to…
+            </Button>
+            <Button
+              variant="secondary"
+              size="sm"
+              disabled={busy !== null}
+              onClick={move.onCut}
+              title="Cut (Ctrl+X), then open another folder and Paste here"
+            >
+              <Scissors className="size-4" aria-hidden />
+              Cut
+            </Button>
+          </>
+        )}
+
         {managed && <TagPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
 
         {managed && (
@@ -128,7 +156,7 @@ export function BulkBar({
 
         {managed && <ExportPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
 
-        {copyable && !archived && target !== 'client' && target !== 'vault' && (
+        {copyable && !moveOnly && !archived && target !== 'client' && target !== 'vault' && (
           <CopyAction
             target={target}
             ids={ids}
@@ -143,7 +171,7 @@ export function BulkBar({
           />
         )}
 
-        {deletable && target !== 'client' && (
+        {deletable && !moveOnly && target !== 'client' && (
           <DeleteAction target={target} ids={ids} onSubmit={post} busy={busy !== null} />
         )}
 
