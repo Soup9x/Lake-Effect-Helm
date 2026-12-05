@@ -666,7 +666,7 @@ export default async function CategoryPage({
         activeHref={view === 'all' ? `${base}/${category.slug}` : `${base}/${category.slug}?view=${view}`}
       />
       {/*
-        Documents can also be shown as pictures (the List / Pictures switch in
+        Documents can also be shown as a grid (the List / Grid switch in
         the header). Everywhere else, and in List, the grid passes through.
       */}
       <DocumentsLayoutSwitch

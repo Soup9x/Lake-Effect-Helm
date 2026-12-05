@@ -1,8 +1,8 @@
 'use client';
 
 /**
- * The Documents page's Pictures layout: the folder as tiles, with a preview of
- * every picture, and a viewer that steps through them full size.
+ * The Documents page's Grid layout: the folder as tiles, folders you click to
+ * open and a preview of every picture, and a viewer that steps through them full size.
  *
  * THE SAME ROWS AS THE LIST. The page builds one list of records for the folder
  * being looked at and this draws them differently; nothing new is fetched to
@@ -34,8 +34,8 @@ import {
 import { cn } from '@/lib/ui/cn';
 import { formatDate } from '@/lib/ui/format';
 import {
-  THUMBNAIL_EDGE, TILE_MIN_REM, TILE_SIZES, fitWithin, galleryItems, imagesOf, parseLayout,
-  parseTileSize, step, type DocumentsLayout, type GalleryItem, type GallerySource,
+  THUMBNAIL_EDGE, TILE_MIN_REM, TILE_SIZES, fileLabel, fitWithin, galleryItems, imagesOf, parseLayout,
+  parseTileSize, step, tileHref, type DocumentsLayout, type GalleryItem, type GallerySource,
 } from '@/lib/ui/document-gallery';
 import { FilterToolbar } from './shell/filter-toolbar';
 import { Badge } from './ui/badge';
@@ -87,7 +87,7 @@ export function useDocumentsLayout(): [DocumentsLayout, (next: DocumentsLayout) 
 }
 
 /* ------------------------------------------------------------------------- */
-/* The List / Pictures switch, for the page header.                          */
+/* The List / Grid switch, for the page header.                              */
 /* ------------------------------------------------------------------------- */
 
 export function DocumentsLayoutToggle() {
@@ -97,7 +97,7 @@ export function DocumentsLayoutToggle() {
       type="button"
       aria-pressed={layout === value}
       onClick={() => setLayout(value)}
-      title={value === 'list' ? 'Show as a list' : 'Show as pictures'}
+      title={value === 'list' ? 'Show as a list' : 'Show as a grid'}
       className={cn(
         'inline-flex h-8 items-center gap-1.5 px-2.5 text-sm',
         layout === value
@@ -116,13 +116,13 @@ export function DocumentsLayoutToggle() {
       className="inline-flex shrink-0 divide-x divide-border overflow-hidden rounded-md border border-border bg-surface-raised"
     >
       {option('list', 'List', List)}
-      {option('pictures', 'Pictures', LayoutGrid)}
+      {option('grid', 'Grid', LayoutGrid)}
     </fieldset>
   );
 }
 
 /**
- * The list (rendered by the page and passed in) or the pictures, whichever was
+ * The list (rendered by the page and passed in) or the grid, whichever was
  * chosen. The list stays the default: it is where selection and the bulk bar
  * live, and it is what everyone had before this existed.
  */
@@ -311,7 +311,7 @@ function DocumentsGallery({
   return (
     <>
       <FilterToolbar
-        shown={items.filter((i) => i.kind !== 'folder').length}
+        shown={items.length}
         total={total}
         placeholder="Filter by name, type or tag..."
         columnMenu={controls}
@@ -392,12 +392,18 @@ function Tile({ item, onOpen }: { item: GalleryItem; onOpen?: (() => void) | und
   }
 
   const Icon = item.kind === 'folder' ? Folder : item.kind === 'page' ? FileText : FileIcon;
+  const label = item.kind === 'file' ? fileLabel(source.name) : null;
   const art = (
-    <div className="flex aspect-[4/3] w-full items-center justify-center bg-surface-sunken">
+    <div className="relative flex aspect-[4/3] w-full items-center justify-center bg-surface-sunken">
       <Icon
         className={cn('size-10', item.kind === 'folder' ? 'text-brand' : 'text-ink-faint')}
         aria-hidden
       />
+      {label && (
+        <span className="absolute bottom-2 right-2 rounded bg-surface-raised px-1.5 py-0.5 text-[0.65rem] font-semibold tracking-wide text-ink-muted">
+          {label}
+        </span>
+      )}
       {item.kind === 'file' && (
         <span className="sr-only">{item.contentType}</span>
       )}
@@ -414,8 +420,9 @@ function Tile({ item, onOpen }: { item: GalleryItem; onOpen?: (() => void) | und
       </a>
     );
   }
+  // A folder's link lives on record.folder, not record.href: tileHref knows.
   return (
-    <Link href={source.href ?? '#'} className={frame}>
+    <Link href={tileHref(source) ?? '#'} className={frame} title={`Open ${source.name}`}>
       {art}
       {caption}
     </Link>
