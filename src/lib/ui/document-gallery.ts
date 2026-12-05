@@ -1,9 +1,9 @@
 /**
- * The Documents page's Pictures layout, as arithmetic.
+ * The Documents page's Grid layout, as arithmetic.
  *
  * The page hands down one list of rows (folders, written documents, files) for
  * the folder being looked at. The list layout shows them as a table; the
- * Pictures layout shows the same rows as tiles, with a preview for every file a
+ * Grid layout shows the same rows as tiles, with a preview for every file a
  * browser can draw. Which rows, in what order, and which of them get a preview
  * are decided here, without a DOM, so they are tested here.
  */
@@ -53,6 +53,19 @@ export type GalleryItem =
   | { kind: 'page'; source: GallerySource }
   | { kind: 'image'; source: GallerySource; contentType: string }
   | { kind: 'file'; source: GallerySource; contentType: string };
+
+/** Where a tile goes when clicked: a folder opens, anything else follows its own link. */
+export function tileHref(source: GallerySource): string | undefined {
+  return source.folder?.href ?? source.href;
+}
+
+/** A short type label for a file tile with no preview: PDF, XLSX, CSV. */
+export function fileLabel(name: string): string | null {
+  const dot = name.lastIndexOf('.');
+  if (dot <= 0 || dot === name.length - 1) return null;
+  const extension = name.slice(dot + 1);
+  return extension.length <= 5 ? extension.toUpperCase() : null;
+}
 
 export function galleryItem(source: GallerySource): GalleryItem {
   if (source.folder) return { kind: 'folder', source };
@@ -112,7 +125,7 @@ export function step(index: number, delta: number, length: number): number {
   return (((index + delta) % length) + length) % length;
 }
 
-export type DocumentsLayout = 'list' | 'pictures';
+export type DocumentsLayout = 'list' | 'grid';
 export type TileSize = 'small' | 'medium' | 'large';
 
 export const TILE_SIZES: readonly TileSize[] = ['small', 'medium', 'large'];
@@ -127,7 +140,8 @@ export const TILE_MIN_REM: Record<TileSize, number> = { small: 7.5, medium: 11, 
 export const THUMBNAIL_EDGE = 640;
 
 export function parseLayout(raw: string | null | undefined): DocumentsLayout {
-  return raw === 'pictures' ? 'pictures' : 'list';
+  // 'pictures' is what the first version of this switch stored.
+  return raw === 'grid' || raw === 'pictures' ? 'grid' : 'list';
 }
 
 export function parseTileSize(raw: string | null | undefined): TileSize {

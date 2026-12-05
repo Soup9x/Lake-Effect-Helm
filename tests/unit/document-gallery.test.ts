@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import {
-  fitWithin, galleryItems, imagesOf, isPreviewableImage, parseLayout, parseTileSize, step,
+  fileLabel, fitWithin, galleryItems, tileHref, imagesOf, isPreviewableImage, parseLayout, parseTileSize, step,
   type GallerySource,
 } from '@/lib/ui/document-gallery';
 
@@ -70,10 +70,27 @@ describe('fitWithin', () => {
 
 describe('stored choices', () => {
   it('falls back to the list and medium tiles on anything unknown', () => {
-    expect(parseLayout('pictures')).toBe('pictures');
-    expect(parseLayout('grid')).toBe('list');
+    expect(parseLayout('grid')).toBe('grid');
+    expect(parseLayout('pictures')).toBe('grid');
+    expect(parseLayout('tiles')).toBe('list');
     expect(parseLayout(null)).toBe('list');
     expect(parseTileSize('large')).toBe('large');
     expect(parseTileSize('huge')).toBe('medium');
+  });
+});
+
+describe('tileHref', () => {
+  it('opens a folder through its folder link (the record has no href of its own)', () => {
+    expect(tileHref(folder)).toBe('/x');
+    expect(tileHref({ id: 'z', name: 'n', href: '/doc' })).toBe('/doc');
+  });
+});
+
+describe('fileLabel', () => {
+  it('labels short extensions only', () => {
+    expect(fileLabel('contract.pdf')).toBe('PDF');
+    expect(fileLabel('plan.xlsx')).toBe('XLSX');
+    expect(fileLabel('README')).toBeNull();
+    expect(fileLabel('weird.extension')).toBeNull();
   });
 });
