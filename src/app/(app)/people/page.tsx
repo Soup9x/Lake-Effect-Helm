@@ -20,6 +20,8 @@ interface MemberRow {
   org_scope_all: boolean;
   org_scope: string[] | null;
   last_login_at: Date | null;
+  revoked_at: Date | null;
+  revoked_reason: string | null;
 }
 
 /**
@@ -47,7 +49,8 @@ export default async function PeoplePage() {
     const [members, roles, organizations, catalogue, permissions] = await Promise.all([
       tx<MemberRow[]>`
         SELECT m.user_id, u.email, u.name, m.role_key, r.name AS role_name, r.rank,
-               m.status::text AS status, m.org_scope_all, m.org_scope, u.last_login_at
+               m.status::text AS status, m.org_scope_all, m.org_scope, u.last_login_at,
+               m.revoked_at, m.revoked_reason
         FROM membership m
         JOIN app_user u ON u.id = m.user_id
         JOIN app_role r ON r.key = m.role_key
@@ -71,6 +74,18 @@ export default async function PeoplePage() {
       user_id: string; has_local_password: boolean; must_change: boolean;
       email_kind: string | null; email_status: string | null; email_error: string | null; email_at: Date | null;
     }[]>`SELECT * FROM helm.member_sign_in_state()`).map((r) => [r.user_id, r]));
+
+    // People whose access here was revoked. app_user_rls_select hides anybody
+    // without an active membership, so the join above cannot return them; this
+    // function reads them for user:read holders only (1320).
+    const revoked = await tx<MemberRow[]>`
+      SELECT user_id, email, name, role_key, role_name, rank,
+             'revoked' AS status, org_scope_all, org_scope, NULL::timestamptz AS last_login_at,
+             revoked_at, revoked_reason
+      FROM helm.revoked_members()
+    `;
+    const seen = new Set(members.map((m) => m.user_id));
+    members.push(...revoked.filter((m) => !seen.has(m.user_id)));
 
     // Everybody's picture (1040), one query for the whole list.
     const avatars = await avatarUrls(tx);
@@ -117,6 +132,9 @@ export default async function PeoplePage() {
               orgScopeAll: m.org_scope_all,
               orgScope: m.org_scope ?? [],
               lastLoginAt: m.last_login_at?.toISOString() ?? null,
+              revoked: m.revoked_at !== null || m.status === 'revoked',
+              revokedAt: m.revoked_at?.toISOString() ?? null,
+              revokedReason: m.revoked_reason,
               hasTotp: data.withTotp.has(m.user_id),
               avatarUrl: data.avatars.get(m.user_id) ?? null,
               signIn: (() => {

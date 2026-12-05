@@ -2,7 +2,7 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { KeyRound, Loader2, Plus, ShieldOff, UserPlus, X } from 'lucide-react';
+import { ChevronDown, ChevronRight, KeyRound, Loader2, LockKeyhole, Plus, RotateCcw, ShieldOff, UserPlus, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { MemberPermissionsDialog } from './member-permissions-dialog';
 import { Card, CardContent } from './ui/card';
@@ -13,6 +13,7 @@ import { apiFetch, type ApiRequest } from '@/lib/ui/api';
 import { SignInDialog, lastEmailLine, type MemberSignIn } from './sign-in-dialog';
 import { PasswordGenerator } from './password-generator';
 import { UserAvatar } from './user-avatar';
+import { formatDate } from '@/lib/ui/format';
 
 /**
  * Who has access to this tenant.
@@ -46,6 +47,10 @@ interface Member {
   orgScopeAll: boolean;
   orgScope: string[];
   lastLoginAt: string | null;
+  /** Access taken away (kept, not deleted, so it can be restored). */
+  revoked: boolean;
+  revokedAt: string | null;
+  revokedReason: string | null;
   editable: boolean;
   /** The caller's own row. A different question from `editable`. */
   isSelf: boolean;
@@ -82,6 +87,9 @@ export function PeopleManager({
 }) {
   const router = useRouter();
   const [inviting, setInviting] = useState(false);
+  /** Adding back somebody whose access was revoked: the form starts filled in. */
+  const [inviteFrom, setInviteFrom] = useState<{ email: string; name: string } | null>(null);
+  const [showRevoked, setShowRevoked] = useState(true);
   const [permissionsFor, setPermissionsFor] = useState<Member | null>(null);
   const [signInFor, setSignInFor] = useState<Member | null>(null);
   const [notice, setNotice] = useState<string | null>(null);
@@ -134,6 +142,29 @@ export function PeopleManager({
     setBusyRow(null);
   }
 
+  async function restore(m: Member) {
+    if (!window.confirm(`Give ${m.email} their access back as ${m.roleName}, with the same clients, password and exceptions they had before?`))
+      return;
+    setBusyRow(m.userId);
+    setNotice(null);
+    if (await call(`/api/users/${m.userId}/restore`, { method: 'POST' })) {
+      setNotice(`Restored ${m.name ?? m.email} as ${m.roleName}. If they need a new password, use the password button on their row.`);
+    }
+    setBusyRow(null);
+  }
+
+  function addAgain(m: Member) {
+    setInviteFrom({ email: m.email, name: m.name ?? '' });
+    setInviting(true);
+    setNotice(null);
+    window.scrollTo({ top: 0, behavior: 'smooth' });
+  }
+
+  const current = members.filter((m) => !m.revoked);
+  const revokedMembers = members
+    .filter((m) => m.revoked)
+    .sort((a, b) => (b.revokedAt ?? '').localeCompare(a.revokedAt ?? ''));
+
   return (
     <div className="space-y-4">
       {canWrite && !inviting && (
@@ -145,14 +176,20 @@ export function PeopleManager({
 
       {inviting && (
         <InviteForm
+          key={inviteFrom?.email ?? 'new'}
+          initial={inviteFrom}
           grantableRoles={grantableRoles}
           organizations={organizations}
           onDone={(message) => {
             setInviting(false);
+            setInviteFrom(null);
             setNotice(message);
             router.refresh();
           }}
-          onCancel={() => setInviting(false)}
+          onCancel={() => {
+            setInviting(false);
+            setInviteFrom(null);
+          }}
         />
       )}
 
@@ -176,7 +213,7 @@ export function PeopleManager({
               </TableRow>
             </TableHeader>
             <TableBody>
-              {members.map((m) => (
+              {current.map((m) => (
                 <TableRow key={m.userId}>
                   <TableCell>
                     <div className="flex items-center gap-2.5">
@@ -255,9 +292,11 @@ export function PeopleManager({
                           variant="ghost"
                           size="sm"
                           onClick={() => setSignInFor(m)}
-                          title="Email a password link, set a password, or make a one-time link"
+                          className="gap-1.5"
+                          title="Email a reset link, set a new password, or make a one-time link to read out"
                         >
-                          Sign-in
+                          <LockKeyhole />
+                          {m.signIn.hasLocalPassword ? 'Reset password' : 'Set password'}
                         </Button>
                       )}
                       {canWrite && m.hasTotp && !m.isSelf && (
@@ -296,6 +335,98 @@ export function PeopleManager({
         </CardContent>
       </Card>
 
+      {revokedMembers.length > 0 && (
+        <Card>
+          <CardContent className="p-0">
+            <button
+              type="button"
+              onClick={() => setShowRevoked((v) => !v)}
+              aria-expanded={showRevoked}
+              className="flex w-full items-center gap-2 px-4 py-3 text-left text-sm font-medium text-ink"
+            >
+              {showRevoked ? <ChevronDown className="size-4" /> : <ChevronRight className="size-4" />}
+              <ShieldOff className="size-4 text-ink-muted" />
+              Revoked access
+              <Badge tone="neutral">{revokedMembers.length}</Badge>
+              <span className="ml-auto hidden text-xs font-normal text-ink-faint sm:inline">
+                Kept so the audit history still names them. Restore them, or add them again with a new role.
+              </span>
+            </button>
+            {showRevoked && (
+              <Table>
+                <TableHeader>
+                  <TableRow className="hover:bg-transparent">
+                    <TableHead>Person</TableHead>
+                    <TableHead>Had role</TableHead>
+                    <TableHead>Revoked</TableHead>
+                    <TableHead />
+                  </TableRow>
+                </TableHeader>
+                <TableBody>
+                  {revokedMembers.map((m) => (
+                    <TableRow key={m.userId}>
+                      <TableCell>
+                        <div className="flex items-center gap-2.5">
+                          <UserAvatar name={m.name ?? m.email} src={m.avatarUrl} size="sm" />
+                          <div className="min-w-0">
+                            <div className="text-ink-muted">{m.name ?? m.email}</div>
+                            {m.name && <div className="text-xs text-ink-faint">{m.email}</div>}
+                          </div>
+                        </div>
+                      </TableCell>
+                      <TableCell className="text-ink-muted">
+                        {m.roleName}
+                        <span className="block text-xs text-ink-faint">
+                          {m.orgScopeAll ? 'Every client' : `${m.orgScope.length} client${m.orgScope.length === 1 ? '' : 's'}`}
+                        </span>
+                      </TableCell>
+                      <TableCell className="text-ink-muted">
+                        {m.revokedAt ? formatDate(m.revokedAt) : 'Revoked'}
+                        {m.revokedReason && (
+                          <span className="block text-xs text-ink-faint">{m.revokedReason}</span>
+                        )}
+                      </TableCell>
+                      <TableCell className="text-right">
+                        {canWrite && m.editable ? (
+                          <div className="flex items-center justify-end gap-1">
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyRow === m.userId}
+                              onClick={() => restore(m)}
+                              className="gap-1.5"
+                              title="Same role, clients, password and exceptions as before"
+                            >
+                              {busyRow === m.userId ? <Loader2 className="animate-spin" /> : <RotateCcw />}
+                              Restore
+                            </Button>
+                            <Button
+                              variant="ghost"
+                              size="sm"
+                              disabled={busyRow === m.userId}
+                              onClick={() => addAgain(m)}
+                              className="gap-1.5"
+                              title="Start over: pick a role and how they sign in"
+                            >
+                              <UserPlus />
+                              Add again
+                            </Button>
+                          </div>
+                        ) : (
+                          <span className="text-xs text-ink-faint">
+                            {canWrite ? 'Their role outranks yours' : ''}
+                          </span>
+                        )}
+                      </TableCell>
+                    </TableRow>
+                  ))}
+                </TableBody>
+              </Table>
+            )}
+          </CardContent>
+        </Card>
+      )}
+
       {signInFor && (
         <SignInDialog
           userId={signInFor.userId}
@@ -328,11 +459,13 @@ export function PeopleManager({
 }
 
 function InviteForm({
+  initial,
   grantableRoles,
   organizations,
   onDone,
   onCancel,
 }: {
+  initial: { email: string; name: string } | null;
   grantableRoles: Role[];
   organizations: Organization[];
   onDone: (message: string) => void;
@@ -342,8 +475,8 @@ function InviteForm({
   const [notify, setNotify] = useState(true);
   const [password, setPassword] = useState('');
   const [mustChange, setMustChange] = useState(true);
-  const [email, setEmail] = useState('');
-  const [name, setName] = useState('');
+  const [email, setEmail] = useState(initial?.email ?? '');
+  const [name, setName] = useState(initial?.name ?? '');
   const [roleKey, setRoleKey] = useState(grantableRoles[0]?.key ?? '');
   const [orgId, setOrgId] = useState(organizations[0]?.id ?? '');
   const [busy, setBusy] = useState(false);
@@ -357,7 +490,7 @@ function InviteForm({
     setBusy(true);
     setError(null);
     try {
-      const result = await apiFetch('/api/users', {
+      const result = await apiFetch<{ rejoined?: boolean }>('/api/users', {
         json: {
           email: email.trim(),
           roleKey,
@@ -373,13 +506,14 @@ function InviteForm({
         return;
       }
       const who = name.trim() || email.trim();
+      const verb = result.value.rejoined ? 'Added back' : 'Added';
       onDone(signIn === 'email_link'
-        ? `Added ${who}. A link to choose their password is on its way; whether it went shows on their row.`
+        ? `${verb} ${who}. A link to choose their password is on its way; whether it went shows on their row.`
         : signIn === 'password'
-          ? `Added ${who} with the password you set. Give it to them directly${mustChange ? '; they choose their own at first sign-in' : ''}.`
+          ? `${verb} ${who} with the password you set. Give it to them directly${mustChange ? '; they choose their own at first sign-in' : ''}.`
           : notify
-            ? `Added ${who}. An email telling them they have access is on its way.`
-            : `Added ${who}. They can sign in with single sign-on.`);
+            ? `${verb} ${who}. An email telling them they have access is on its way.`
+            : `${verb} ${who}. They can sign in with single sign-on.`);
     } finally {
       setBusy(false);
     }
@@ -392,7 +526,7 @@ function InviteForm({
           <div className="flex items-center justify-between">
             <h2 className="flex items-center gap-2 text-sm font-medium text-ink">
               <Plus className="size-4" />
-              Add a person
+              {initial ? `Add ${initial.name || initial.email} again` : 'Add a person'}
             </h2>
             <Button type="button" variant="ghost" size="icon" onClick={onCancel} aria-label="Cancel">
               <X />
@@ -412,7 +546,8 @@ function InviteForm({
                 maxLength={254}
               />
               <FieldHint>
-                If they already have an account, this adds access rather than a second one.
+                If they already have an account, this adds access rather than a second one. Somebody
+                whose access was revoked comes back with what you choose here.
               </FieldHint>
             </div>
 

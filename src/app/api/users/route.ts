@@ -168,8 +168,15 @@ export const POST = tenantRoute(
     }
     if (!person?.id) throw ApiError.conflict('the account could not be created');
 
+    // A revoked membership is kept, not deleted (DELETE /api/users/[userId]),
+    // so the unique (tenant, person) key would refuse adding them again. Adding
+    // somebody whose access was revoked therefore REUSES that row: same person,
+    // same audit trail, with the role, scope and sign-in chosen now. Anybody
+    // whose access is not revoked is still a conflict — that is a second
+    // membership, not a return.
+    let rejoined = false;
     try {
-      const [membership] = await tx<{ id: string }[]>`
+      const [membership] = await tx<{ id: string; rejoined: boolean }[]>`
         INSERT INTO membership (
           tenant_id, user_id, role_key, org_scope_all, org_scope,
           require_step_up, expires_at, invited_by
@@ -179,9 +186,30 @@ export const POST = tenantRoute(
           ${body.orgScopeAll}, ${body.orgScopeAll ? null : body.orgScope},
           ${body.requireStepUp}, ${body.expiresAt ?? null}, ${identity.actorId}::uuid
         )
-        RETURNING id
+        ON CONFLICT ON CONSTRAINT membership_user_tenant_uk DO UPDATE SET
+          role_key        = EXCLUDED.role_key,
+          org_scope_all   = EXCLUDED.org_scope_all,
+          org_scope       = EXCLUDED.org_scope,
+          require_step_up = EXCLUDED.require_step_up,
+          expires_at      = EXCLUDED.expires_at,
+          invited_by      = EXCLUDED.invited_by,
+          status          = 'active',
+          revoked_at      = NULL,
+          revoked_reason  = NULL,
+          updated_at      = now()
+        WHERE membership.revoked_at IS NOT NULL OR membership.status = 'revoked'
+        RETURNING id, (xmax <> 0) AS rejoined
       `;
-      if (!membership) throw ApiError.conflict('the membership could not be created');
+      // No row back means the conflict's WHERE said no: they have access now.
+      if (!membership) throw ApiError.conflict('that person already has access to this tenant');
+      rejoined = membership.rejoined;
+
+      // A fresh start: the exceptions they held last time do not come back on
+      // their own. The policy lets only tenant:write remove them (0480); for a
+      // caller without it they stay, and the Permissions dialog shows them.
+      if (rejoined) {
+        await tx`DELETE FROM membership_permission WHERE membership_id = ${membership.id}::uuid`;
+      }
     } catch (error) {
       throw translate(error);
     }
@@ -189,7 +217,7 @@ export const POST = tenantRoute(
     // How they get in. In this transaction, so a refusal — a password the
     // policy rejects, an account that belongs to another MSP — leaves no
     // half-made member behind.
-    let emailQueued: 'access_granted' | 'password_setup' | null = null;
+    let emailQueued: 'access_granted' | 'password_setup' | 'password_reset' | null = null;
     if (body.signIn === 'password') {
       const policy = checkPasswordPolicy(body.password ?? '', { email, name: body.name ?? '' });
       if (!policy.ok) {
@@ -198,14 +226,20 @@ export const POST = tenantRoute(
       const phc = await hashPassword(body.password ?? '');
       await tx`SELECT helm.admin_set_local_password(${person.id}::uuid, ${phc}, ${body.mustChange})`;
     } else if (body.signIn === 'email_link') {
-      await tx`SELECT helm.queue_account_email(${person.id}::uuid, 'password_setup')`;
-      emailQueued = 'password_setup';
+      // Somebody coming back may still have the password they had before; the
+      // email they get is then a reset rather than a first-time setup.
+      const [state] = await tx<{ has_local_password: boolean }[]>`
+        SELECT has_local_password FROM helm.member_sign_in_state() WHERE user_id = ${person.id}::uuid
+      `;
+      const kind = state?.has_local_password ? 'password_reset' : 'password_setup';
+      await tx`SELECT helm.queue_account_email(${person.id}::uuid, ${kind})`;
+      emailQueued = kind;
     } else if (body.notify) {
       await tx`SELECT helm.queue_account_email(${person.id}::uuid, 'access_granted')`;
       emailQueued = 'access_granted';
     }
 
-    return { userId: person.id, email, signIn: body.signIn, emailQueued };
+    return { userId: person.id, email, signIn: body.signIn, emailQueued, rejoined };
   },
   { permissions: ['user:write'] },
 );

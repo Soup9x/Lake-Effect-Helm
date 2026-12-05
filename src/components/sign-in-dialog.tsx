@@ -101,7 +101,7 @@ export function SignInDialog({
   const spin = (key: string) => busy === key && <Loader2 className="animate-spin" aria-hidden />;
 
   return (
-    <Modal open={open} onOpenChange={onOpenChange} icon={KeyRound} title={`Sign-in for ${label}`}
+    <Modal open={open} onOpenChange={onOpenChange} icon={KeyRound} title={`Password and sign-in for ${label}`}
       description={signIn.hasLocalPassword
         ? `Has a local password${signIn.mustChange ? ', which they must change at their next sign-in' : ''}.`
         : 'No local password: signs in with single sign-on, or not yet at all.'}>
