@@ -255,12 +255,13 @@ export default async function CategoryPage({
           removeKind: 'node',
           nodeType: category.source,
           archived: r.archived,
-          cells: {
-            registered: r.registered_at,
-            expires: r.expires_at ?? r.licence_expires_at,
-            seatsUsed: r.seats_used == null ? null : String(r.seats_used),
-            seatsPurchased: r.seats_purchased == null ? null : String(r.seats_purchased),
-          },
+          cells: category.source === 'license'
+            ? {
+                seatsUsed: r.seats_used == null ? null : String(r.seats_used),
+                seatsPurchased: r.seats_purchased == null ? null : String(r.seats_purchased),
+                expires: r.licence_expires_at,
+              }
+            : { registered: r.registered_at, expires: r.expires_at },
           permissions: {
             internalOnly: r.is_internal_only,
             ...(r.secret_id
