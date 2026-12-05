@@ -7,6 +7,7 @@ import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { categoryBySlug } from '@/lib/nav/org-categories';
 import { CategoryGrid, type CategoryRecord } from '@/components/shell/category-grid';
+import { LICENCE_SEAT_COLUMNS } from '@/lib/ui/licence-columns';
 import { ViewHeader } from '@/components/shell/view-header';
 import { RefreshButton } from '@/components/shell/refresh-button';
 import { breadcrumbs as folderTrail } from '@/lib/ui/documents';
@@ -170,6 +171,7 @@ export default async function CategoryPage({
         requires_step_up: boolean | null; requires_reason: boolean | null;
         min_role_rank: number | null; archived: boolean;
         registered_at: string | null; expires_at: string | null; synced_type: string | null;
+        seats_used: number | null; seats_purchased: number | null; licence_expires_at: string | null;
       }[]>`
         SELECT n.id, n.name, n.status::text, n.archived_at IS NOT NULL AS archived,
                n.updated_at, u.name AS updated_by_name,
@@ -186,6 +188,11 @@ export default async function CategoryPage({
                -- text, so the grid sorts them as it sorts every other cell.
                to_char(dm.registered_at, 'YYYY-MM-DD') AS registered_at,
                to_char(dm.expires_at, 'YYYY-MM-DD') AS expires_at,
+               -- A licence's seats and end date, for the Licences columns.
+               -- Microsoft 365 keeps synced ones current (0990); the rest
+               -- are typed on the licence's Details card.
+               lic.seats_used, lic.seats_purchased,
+               to_char(lic.expires_at, 'YYYY-MM-DD') AS licence_expires_at,
                -- The integration that keeps it current, if any (1060). Only
                -- tenant-wide actors can read external_identity; for anybody
                -- else this is NULL and the row says nothing.
@@ -195,6 +202,7 @@ export default async function CategoryPage({
         LEFT JOIN app_user u ON u.id = n.updated_by
         LEFT JOIN credential c ON c.id = n.id
         LEFT JOIN domain dm ON dm.id = n.id
+        LEFT JOIN license lic ON lic.id = n.id
         LEFT JOIN v_secret_metadata m ON m.id = c.secret_id
         WHERE n.organization_id = ${organizationId}::uuid
           AND n.node_type = ${category.source}::node_type
@@ -247,7 +255,13 @@ export default async function CategoryPage({
           removeKind: 'node',
           nodeType: category.source,
           archived: r.archived,
-          cells: { registered: r.registered_at, expires: r.expires_at },
+          cells: category.source === 'license'
+            ? {
+                seatsUsed: r.seats_used == null ? null : String(r.seats_used),
+                seatsPurchased: r.seats_purchased == null ? null : String(r.seats_purchased),
+                expires: r.licence_expires_at,
+              }
+            : { registered: r.registered_at, expires: r.expires_at },
           permissions: {
             internalOnly: r.is_internal_only,
             ...(r.secret_id
@@ -707,6 +721,8 @@ export default async function CategoryPage({
                   { key: 'registered', header: 'Registered' },
                   { key: 'expires', header: 'Expires' },
                 ]
+              : category.source === 'license'
+                ? [...LICENCE_SEAT_COLUMNS, { key: 'expires', header: 'Expires', secondary: true }]
               : category.source === 'contact' || category.source === 'site' || category.source === 'attachment'
                 ? [{ key: 'tags', header: 'Tags' }]
                 : []
@@ -727,7 +743,8 @@ export default async function CategoryPage({
         }
         // A domain has no username or vault entry for those two columns to
         // show, so they would be a dash on every row; its dates replace them.
-        omitColumns={category.source === 'domain' ? ['secondary', 'extra'] : undefined}
+        // A licence has neither either; its seats take their place.
+        omitColumns={category.source === 'domain' || category.source === 'license' ? ['secondary', 'extra'] : undefined}
       />
       </DocumentsLayoutSwitch>
     </>

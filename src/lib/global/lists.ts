@@ -107,6 +107,9 @@ export interface GlobalRow {
 export interface GlobalAssetRow extends GlobalRow {
   node_type: string;
   flexible_type_name: string | null;
+  /** A licence's seats; NULL on every other type. */
+  seats_used: number | null;
+  seats_purchased: number | null;
 }
 
 export interface GlobalConfigurationRow extends GlobalRow {
@@ -149,11 +152,13 @@ export async function listGlobalAssets(tx: HelmTx, f: GlobalFilters): Promise<Gl
   return tx<GlobalAssetRow[]>`
     SELECT n.id, n.name, n.organization_id, o.name AS organization_name, s.name AS site_name,
            n.node_type::text, t.name AS flexible_type_name, n.status::text, n.is_internal_only,
-           n.archived_at IS NOT NULL AS archived, n.updated_at, u.name AS updated_by_name
+           n.archived_at IS NOT NULL AS archived, n.updated_at, u.name AS updated_by_name,
+           lic.seats_used, lic.seats_purchased
     FROM asset_node n
     JOIN organization o ON o.id = n.organization_id
     LEFT JOIN site s ON s.id = n.site_id AND s.deleted_at IS NULL
     LEFT JOIN app_user u ON u.id = n.updated_by
+    LEFT JOIN license lic ON lic.id = n.id
     LEFT JOIN flexible_asset_record r ON r.id = n.id
     LEFT JOIN flexible_asset_type t ON t.id = r.type_id
     WHERE n.node_type = ANY (${types}::node_type[])
