@@ -8,6 +8,8 @@ import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { categoryBySlug } from '@/lib/nav/org-categories';
 import { CategoryGrid, type CategoryRecord } from '@/components/shell/category-grid';
 import { ViewHeader } from '@/components/shell/view-header';
+import { RefreshButton } from '@/components/shell/refresh-button';
+import { breadcrumbs as folderTrail } from '@/lib/ui/documents';
 import { TabNav } from '@/components/shell/tab-nav';
 import { CategoryActions } from '@/components/shell/category-actions';
 import { DocumentsActions } from '@/components/shell/documents-actions';
@@ -615,7 +617,7 @@ export default async function CategoryPage({
             ? [
                 { label: data.org.name, href: base },
                 { label: 'Documents', href: `${base}/documents` },
-                ...data.folder.path.slice(0, -1).map((name) => ({ label: name })),
+                ...folderCrumbs(data.folder, data.folderTree, `${base}/documents`),
               ]
             : [{ label: data.org.name, href: base }]
         }
@@ -623,6 +625,7 @@ export default async function CategoryPage({
         actions={
           category.source === 'attachment' ? (
             <>
+              <RefreshButton />
               <DocumentsLayoutToggle />
               {canWrite && (
                 <DocumentsActions
@@ -729,4 +732,24 @@ export default async function CategoryPage({
       </DocumentsLayoutSwitch>
     </>
   );
+}
+
+/**
+ * The folders above the one being looked at, each a link to that folder.
+ *
+ * Built from the client's folder tree, which carries ids, rather than from
+ * document_folder_path(), which carries names only and left every folder crumb
+ * as dead text. If the tree is missing an ancestor (one this person can't see),
+ * the trail falls back to names so it still reads right.
+ */
+function folderCrumbs(
+  folder: { id: string; path: string[] },
+  tree: readonly { id: string; name: string; parentId: string | null; isInternalOnly: boolean }[],
+  documentsHref: string,
+): { label: string; href?: string }[] {
+  const ancestors = folderTrail(tree, folder.id).slice(0, -1);
+  if (ancestors.length !== folder.path.length - 1) {
+    return folder.path.slice(0, -1).map((name) => ({ label: name }));
+  }
+  return ancestors.map((f) => ({ label: f.name, href: `${documentsHref}?folder=${f.id}` }));
 }
