@@ -4,27 +4,22 @@ import { useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Monitor } from 'lucide-react';
 import { Button } from './ui/button';
-import { Badge, type BadgeTone } from './ui/badge';
+import { Badge } from './ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { formatDateTimeLocal } from '@/lib/ui/format';
 import { apiFetch } from '@/lib/ui/api';
+import { sessionMethod, type SessionMethod } from '@/lib/ui/session-method';
 
 export interface SessionRow {
   ref: string;
   createdAt: string;
   expires: string;
-  method: 'sso' | 'password' | 'radius';
+  method: SessionMethod;
   ip: string | null;
   userAgent: string | null;
   /** True for the session rendering this page. */
   current: boolean;
 }
-
-const METHOD: Record<SessionRow['method'], { label: string; tone: BadgeTone }> = {
-  sso: { label: 'Microsoft Entra', tone: 'brand' },
-  radius: { label: 'RADIUS', tone: 'info' },
-  password: { label: 'Local password', tone: 'neutral' },
-};
 
 /**
  * Where you are signed in, and how to stop being signed in there.
@@ -99,8 +94,8 @@ export function SessionList({
                 )}
               </TableCell>
               <TableCell>
-                <Badge tone={METHOD[session.method].tone} className="whitespace-nowrap">
-                  {METHOD[session.method].label}
+                <Badge tone={sessionMethod(session.method).tone} className="whitespace-nowrap">
+                  {sessionMethod(session.method).label}
                 </Badge>
               </TableCell>
               <TableCell className="text-xs text-ink-muted">

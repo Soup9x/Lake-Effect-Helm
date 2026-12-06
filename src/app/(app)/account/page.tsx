@@ -14,6 +14,7 @@ import { SessionList, type SessionRow } from '@/components/session-list';
 import { ApiTokensCard } from '@/components/api-tokens-card';
 import { listMyTokens } from '@/lib/auth/api-tokens';
 import { formatDateTime } from '@/lib/ui/format';
+import { sessionMethod, type SessionMethod } from '@/lib/ui/session-method';
 
 interface CredentialRow {
   must_change: boolean;
@@ -24,7 +25,7 @@ interface RawSession {
   session_ref: string;
   created_at: Date;
   expires: Date;
-  auth_method: 'sso' | 'password' | 'radius';
+  auth_method: SessionMethod;
   ip: string | null;
   user_agent: string | null;
 }
@@ -185,20 +186,8 @@ export default async function AccountPage() {
               <div className="text-ink-muted">This session</div>
               <div className="mt-0.5">
                 {current ? (
-                  <Badge
-                    tone={
-                      current.method === 'radius'
-                        ? 'info'
-                        : current.method === 'sso'
-                          ? 'brand'
-                          : 'neutral'
-                    }
-                  >
-                    {current.method === 'radius'
-                      ? 'RADIUS'
-                      : current.method === 'sso'
-                        ? 'Microsoft Entra'
-                        : 'Local password'}
+                  <Badge tone={sessionMethod(current.method).tone}>
+                    {sessionMethod(current.method).label}
                   </Badge>
                 ) : (
                   <span className="text-xs text-ink-faint">API token</span>
