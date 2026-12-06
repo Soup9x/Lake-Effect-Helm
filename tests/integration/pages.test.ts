@@ -1757,12 +1757,16 @@ describe('how each kind of entry lays out its cards', () => {
     expect(titles.indexOf('Credentials'), 'straight after Notes').toBe(titles.indexOf('Notes') + 1);
   });
 
-  it('lets the username, URL and type be set from the Credentials card', async () => {
+  it('lets the username, websites and type be set from the Credentials card', async () => {
     const form = propsOf(await assetPage(credentialId), 'DetailEditForm');
     expect(form, 'the Credentials card should offer an edit form').toBeTruthy();
     const fields = (form!.fields as { key: string }[]).map((f) => f.key);
-    expect(fields).toEqual(['username', 'url', 'credential_type']);
-    expect(form!.values).toMatchObject({ username: 'rendered-admin', url: 'https://acme.test' });
+    // 1390: the websites list; `url` is still accepted by the route but not shown.
+    expect(fields).toEqual(['username', 'urls', 'credential_type']);
+    expect(form!.values).toMatchObject({
+      username: 'rendered-admin', url: 'https://acme.test',
+      urls: [{ uri: 'https://acme.test', match: 'base_domain' }],
+    });
     // No password is stored on this one, so Edit details offers to set one.
     expect(form!.password).toEqual({ mode: 'set' });
   });

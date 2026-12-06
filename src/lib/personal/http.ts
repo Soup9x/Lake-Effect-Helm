@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { credentialUrlsSchema } from '../credentials/urls';
 import { ApiError } from '../api/errors';
 
 /** What a vault entry is written as, from the routes under /api/personal/vault. */
@@ -6,6 +7,8 @@ export const vaultEntrySchema = z.object({
   name: z.string().trim().min(1).max(200),
   username: z.string().trim().max(320).nullable().optional(),
   url: z.string().trim().max(2048).nullable().optional(),
+  /** Every website with its match rule (1390). When given, wins over `url`. */
+  urls: credentialUrlsSchema.optional(),
   notes: z.string().trim().max(4000).nullable().optional(),
   password: z.string().max(65_536).nullable().optional(),
   /** An otpauth:// URI or a base32 seed. */

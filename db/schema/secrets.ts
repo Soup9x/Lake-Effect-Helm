@@ -215,6 +215,8 @@ export const personalCredential = pgTable('personal_credential', {
   name: text('name').notNull(),
   username: text('username'),
   url: text('url'),
+  /** 1390: every website, in order, each { uri, match }. `url` mirrors the first. */
+  urls: jsonb('urls').$type<{ uri: string; match: string }[]>().notNull().default([]),
   notes: text('notes'),
   hasPassword: boolean('has_password').notNull().default(false),
   hasTotp: boolean('has_totp').notNull().default(false),

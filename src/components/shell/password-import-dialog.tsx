@@ -15,6 +15,7 @@
  * them. The mapping step's samples show a password as dots and the server's
  * preview reports rows by name, never by value.
  */
+import { parseUrlLines } from '@/lib/credentials/urls';
 import { useMemo, useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { AlertTriangle, Check, FileUp, KeyRound, Loader2 } from 'lucide-react';
@@ -360,7 +361,7 @@ export function PasswordImportDialog({
                             <td className="px-2 py-1.5 text-ink-muted">
                               {row.password ? '••••••••' : <span className="text-danger">missing</span>}
                             </td>
-                            <td className="max-w-40 truncate px-2 py-1.5 text-ink-muted">{row.url}</td>
+                            <td className="max-w-40 truncate px-2 py-1.5 text-ink-muted">{urlSummary(row.url)}</td>
                             <td className="max-w-24 truncate px-2 py-1.5 text-ink-muted">{row.folder}</td>
                           </tr>
                         ))}
@@ -473,4 +474,11 @@ export function PasswordImportDialog({
       </div>
     </Modal>
   );
+}
+
+/** The first website, and how many more, for the preview's one cell. */
+function urlSummary(cell: string | undefined): string {
+  const urls = parseUrlLines(cell ?? '');
+  if (urls.length === 0) return '';
+  return urls.length === 1 ? urls[0]!.uri : `${urls[0]!.uri} (+${urls.length - 1} more)`;
 }

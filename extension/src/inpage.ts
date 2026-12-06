@@ -153,17 +153,28 @@ async function seenUsername(tabId: number, host: string): Promise<string | null>
  * The icon and the menu
  * ------------------------------------------------------------------------- */
 
-/** Matches per frame host, briefly, so a page with many fields asks Helm once. */
-const matchCache = new Map<string, { at: number; lookup: ExtensionLookup }>();
+/**
+ * Matches per page address, briefly, so a page with many fields asks Helm
+ * once. By address rather than host since 0.10.0: a website rule can be
+ * "starts with", "exact" or a regular expression (1390), so two pages on one
+ * host can match different logins. The fragment never changes a match.
+ */
+const matchCache = new Map<string, { at: number; host: string; lookup: ExtensionLookup }>();
+
+function forgetHost(host: string): void {
+  for (const [key, entry] of matchCache) if (entry.host === host) matchCache.delete(key);
+}
 
 async function lookup(url: string, host: string): Promise<ExtensionLookup | null> {
-  const cached = matchCache.get(host);
+  const key = url.split('#')[0]!;
+  const cached = matchCache.get(key);
   if (cached && Date.now() - cached.at < 60_000) return cached.lookup;
   // Passive: a page loading is not the person using Helm, so it does not
   // hold off the timeout.
   const result = await call<ExtensionLookup>('/api/extension/match', { json: { url }, passive: true });
   if (!result.ok) return null;
-  matchCache.set(host, { at: Date.now(), lookup: result.value });
+  if (matchCache.size > 200) matchCache.clear();
+  matchCache.set(key, { at: Date.now(), host, lookup: result.value });
   return result.value;
 }
 
@@ -369,7 +380,7 @@ async function saveFromBar(tabId: number, token: string, request: SaveRequest): 
   });
   if (!result.ok) return { ok: false, message: result.message };
   await setCaptured(tabId, null);
-  matchCache.delete(captured.host);
+  forgetHost(captured.host);
   return { ok: true, saved: result.value };
 }
 

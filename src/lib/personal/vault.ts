@@ -15,6 +15,7 @@
  * AUDITED WITHOUT ITS LABEL: 'personal_vault.revealed' names the entry's id
  * and why it was opened, never what it is called.
  */
+import { readCredentialUrls, type CredentialUrl } from '../credentials/urls';
 import type { HelmTx } from '../db/client';
 import { withTenant } from '../db/client';
 import { openField, sealField, wipe, type SecretBinding } from '../crypto/envelope';
@@ -37,6 +38,8 @@ export interface VaultEntry {
   name: string;
   username: string | null;
   url: string | null;
+  /** Every website with its match rule (1390); `url` is the first. */
+  urls: CredentialUrl[];
   notes: string | null;
   hasPassword: boolean;
   hasTotp: boolean;
@@ -48,6 +51,7 @@ interface Row {
   name: string;
   username: string | null;
   url: string | null;
+  urls: unknown;
   notes: string | null;
   has_password: boolean;
   has_totp: boolean;
@@ -68,6 +72,7 @@ const view = (r: Row): VaultEntry => ({
   name: r.name,
   username: r.username,
   url: r.url,
+  urls: readCredentialUrls(r.urls, r.url),
   notes: r.notes,
   hasPassword: r.has_password,
   hasTotp: r.has_totp,
@@ -82,7 +87,7 @@ export async function countVault(tx: HelmTx): Promise<number> {
 
 export async function listVault(tx: HelmTx): Promise<VaultEntry[]> {
   const rows = await tx<Row[]>`
-    SELECT id, name, username, url, notes, has_password, has_totp, updated_at
+    SELECT id, name, username, url, urls, notes, has_password, has_totp, updated_at
     FROM personal_credential
     ORDER BY lower(name), id
   `;
@@ -102,9 +107,9 @@ export async function searchVault(tx: HelmTx, q: string, limit: number): Promise
   const escaped = q.replace(/[\\%_]/g, (c) => `\\${c}`);
   const pattern = `%${escaped}%`;
   const rows = await tx<Row[]>`
-    SELECT id, name, username, url, notes, has_password, has_totp, updated_at
+    SELECT id, name, username, url, urls, notes, has_password, has_totp, updated_at
     FROM personal_credential
-    WHERE name ILIKE ${pattern} OR username ILIKE ${pattern} OR url ILIKE ${pattern}
+    WHERE name ILIKE ${pattern} OR username ILIKE ${pattern} OR urls::text ILIKE ${pattern}
     ORDER BY (name ILIKE ${`${escaped}%`}) DESC, lower(name), id
     LIMIT ${limit + 1}
   `;
@@ -198,6 +203,8 @@ export interface VaultInput {
   name?: string | undefined;
   username?: string | null | undefined;
   url?: string | null | undefined;
+  /** Every website (1390). Absent keeps them; when given, wins over `url`. */
+  urls?: CredentialUrl[] | undefined;
   notes?: string | null | undefined;
   /** Absent keeps it; '' or null removes it; a value replaces it. */
   password?: string | null | undefined;
@@ -207,9 +214,10 @@ export interface VaultInput {
 
 export async function createEntry(tx: HelmTx, tenantId: string, ownerId: string, input: VaultInput): Promise<VaultEntry> {
   const [row] = await tx<{ id: string }[]>`
-    INSERT INTO personal_credential (tenant_id, owner_user_id, name, username, url, notes)
+    INSERT INTO personal_credential (tenant_id, owner_user_id, name, username, url, urls, notes)
     VALUES (${tenantId}::uuid, ${ownerId}::uuid, ${input.name!.trim()},
-            ${input.username?.trim() || null}, ${input.url?.trim() || null}, ${input.notes?.trim() || null})
+            ${input.username?.trim() || null}, ${input.urls?.[0]?.uri ?? (input.url?.trim() || null)},
+            ${tx.json((input.urls ?? []) as never)}::jsonb, ${input.notes?.trim() || null})
     RETURNING id
   `;
   const payload: Payload = {
@@ -222,7 +230,7 @@ export async function createEntry(tx: HelmTx, tenantId: string, ownerId: string,
 
 export async function getEntry(tx: HelmTx, id: string): Promise<VaultEntry | null> {
   const [row] = await tx<Row[]>`
-    SELECT id, name, username, url, notes, has_password, has_totp, updated_at
+    SELECT id, name, username, url, urls, notes, has_password, has_totp, updated_at
     FROM personal_credential WHERE id = ${id}::uuid
   `;
   return row ? view(row) : null;
@@ -244,7 +252,9 @@ export async function updateEntry(tx: HelmTx, tenantId: string, id: string, inpu
     UPDATE personal_credential SET
       name     = ${input.name === undefined ? tx`name` : input.name.trim()},
       username = ${input.username === undefined ? tx`username` : input.username?.trim() || null},
-      url      = ${input.url === undefined ? tx`url` : input.url?.trim() || null},
+      url      = ${input.urls !== undefined ? (input.urls[0]?.uri ?? null)
+                   : input.url === undefined ? tx`url` : input.url?.trim() || null},
+      urls     = ${input.urls === undefined ? tx`urls` : tx`${tx.json(input.urls as never)}::jsonb`},
       notes    = ${input.notes === undefined ? tx`notes` : input.notes?.trim() || null},
       updated_at = now()
     WHERE id = ${id}::uuid

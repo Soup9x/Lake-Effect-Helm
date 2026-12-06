@@ -45,6 +45,8 @@ import { useStepUp } from './step-up-dialog';
 import { withStepUp } from '@/lib/ui/step-up';
 import { apiFetch } from '@/lib/ui/api';
 import { changedFields, hasChanges, type FieldValue } from '@/lib/ui/form-diff';
+import { readCredentialUrls, type CredentialUrl } from '@/lib/credentials/urls';
+import { CredentialUrlsEditor, sameUrls, urlsForRequest } from './credential-urls-editor';
 
 const SENSITIVITIES = ['standard', 'elevated', 'critical'] as const;
 
@@ -76,6 +78,7 @@ export function CredentialEditForm({
   values: initial,
   canEdit,
   hasTotp = false,
+  urls: initialUrlsRaw,
 }: {
   secretId: string;
   /**
@@ -93,11 +96,15 @@ export function CredentialEditForm({
    * component, in either direction.
    */
   hasTotp?: boolean;
+  /** Every website with its match rule (1390). Falls back to values.url. */
+  urls?: CredentialUrl[] | undefined;
 }) {
+  const initialUrls = readCredentialUrls(initialUrlsRaw, initial.url);
   const router = useRouter();
   const stepUp = useStepUp();
   const [open, setOpen] = useState(false);
   const [values, setValues] = useState<CredentialValues>(initial);
+  const [urls, setUrls] = useState<CredentialUrl[]>(initialUrls);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState<string | null>(null);
@@ -132,6 +139,7 @@ export function CredentialEditForm({
     setOpen(next);
     if (!next) {
       setValues(initial);
+      setUrls(initialUrls);
       setRotating(false);
       setNewValue('');
       setReason('');
@@ -146,10 +154,11 @@ export function CredentialEditForm({
     setError(null);
     setSaved(null);
     try {
-      const result = await apiFetch(`/api/secrets/${secretId}`, {
-        method: 'PATCH',
-        json: changedFields(initial, values),
-      });
+      // The websites travel as one list; `url` is the first of them, so the
+      // single field never goes alongside.
+      const { url: _url, ...rest } = changedFields(initial, values);
+      const json = sameUrls(urls, initialUrls) ? rest : { ...rest, urls: urlsForRequest(urls) };
+      const result = await apiFetch(`/api/secrets/${secretId}`, { method: 'PATCH', json });
       if (!result.ok) {
         setError(result.message);
         return;
@@ -264,15 +273,6 @@ export function CredentialEditForm({
               />
             </div>
             <div>
-              <Label htmlFor="cred-url">URL</Label>
-              <Input
-                id="cred-url"
-                value={values.url}
-                onChange={(e) => set('url', e.target.value)}
-                maxLength={2000}
-              />
-            </div>
-            <div>
               <Label htmlFor="cred-type">Account type</Label>
               <Select
                 id="cred-type"
@@ -300,6 +300,11 @@ export function CredentialEditForm({
                 ))}
               </Select>
             </div>
+          </div>
+
+          <div>
+            <Label htmlFor="cred-url-0">Websites</Label>
+            <CredentialUrlsEditor value={urls} onChange={setUrls} idPrefix="cred-url" />
           </div>
 
           <div>
@@ -364,7 +369,7 @@ export function CredentialEditForm({
             <Button
               type="submit"
               variant="primary"
-              disabled={busy || !hasChanges(initial, values) || !values.label.trim()}
+              disabled={busy || (!hasChanges(initial, values) && sameUrls(urls, initialUrls)) || !values.label.trim()}
             >
               {busy && <Loader2 className="animate-spin" />}
               Save changes

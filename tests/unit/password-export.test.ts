@@ -262,8 +262,8 @@ describe('mapping and filtering', () => {
     expect(mapPasswordRows(table, table.suggested)).toHaveLength(2);
   });
 
-  it('keeps the first of several URLs', () => {
-    expect(mapPasswordRows(table, table.suggested)[0]!.url).toBe('https://a.test');
+  it('keeps every one of several URLs, one per line (1390)', () => {
+    expect(mapPasswordRows(table, table.suggested)[0]!.url).toBe('https://a.test\nhttps://b.test');
   });
 
   it('lists a column\'s values for the filter', () => {

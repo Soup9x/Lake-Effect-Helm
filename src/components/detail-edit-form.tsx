@@ -27,6 +27,8 @@ import { apiFetch } from '@/lib/ui/api';
 import { humanise } from '@/lib/ui/format';
 import { toDateTimeLocalInput, fromDateTimeLocalInput } from '@/lib/ui/format';
 import type { DetailField } from '@/lib/assets/detail-fields';
+import { readCredentialUrls, type CredentialUrl } from '@/lib/credentials/urls';
+import { CredentialUrlsEditor, urlsForRequest } from './credential-urls-editor';
 
 export type Draft = Record<string, string | boolean>;
 
@@ -45,6 +47,10 @@ export function toDraft(fields: readonly DetailField[], values: Record<string, u
       case 'inet_list':
         draft[f.key] = Array.isArray(v) ? v.map((x) => host(String(x))).join('\n') : '';
         break;
+      case 'url_list':
+        // Held as JSON text so the draft stays flat and comparable.
+        draft[f.key] = JSON.stringify(urlsForRequest(readCredentialUrls(v)));
+        break;
       case 'date':
         draft[f.key] = typeof v === 'string' ? v.slice(0, 10) : '';
         break;
@@ -58,12 +64,22 @@ export function toDraft(fields: readonly DetailField[], values: Record<string, u
   return draft;
 }
 
+function parseUrlDraft(v: string | boolean | undefined): CredentialUrl[] {
+  if (typeof v !== 'string' || v === '') return [];
+  try {
+    return readCredentialUrls(JSON.parse(v));
+  } catch {
+    return [];
+  }
+}
+
 /** Postgres renders a host address as 10.10.4.1/32; the form shows the address. */
 const host = (v: string) => v.replace(/\/(32|128)$/, '');
 
 /** The request value for a changed field. */
 export function toPayload(f: DetailField, v: string | boolean): unknown {
   if (f.kind === 'boolean') return v === true;
+  if (f.kind === 'url_list') return urlsForRequest(parseUrlDraft(v));
   const s = String(v).trim();
   if (s === '') return null;
   if (f.kind === 'datetime') return fromDateTimeLocalInput(s);
@@ -101,8 +117,12 @@ export function DetailEditForm({
   const [error, setError] = useState<string | null>(null);
 
   const initial = toDraft(fields, values);
-  const changed = fields.filter((f) => draft[f.key] !== initial[f.key]);
-  const missing = changed.filter((f) => f.required && f.kind !== 'boolean' && String(draft[f.key]).trim() === '');
+  const changed = fields.filter((f) =>
+    f.kind === 'url_list'
+      ? JSON.stringify(urlsForRequest(parseUrlDraft(draft[f.key]))) !== initial[f.key]
+      : draft[f.key] !== initial[f.key]);
+  const missing = changed.filter((f) =>
+    f.required && f.kind !== 'boolean' && f.kind !== 'url_list' && String(draft[f.key]).trim() === '');
   const changingPassword = password !== undefined && newPassword !== '';
   // A rotation is the one credential event whose reason is read later.
   const reasonShort = changingPassword && password.mode === 'change' && reason.trim().length < 10;
@@ -261,7 +281,7 @@ export function DetailFieldInputs({
       {fields.map((f) => {
         const id = `${idPrefix}-${f.key}`;
         const value = draft[f.key];
-        const wide = f.kind === 'textarea' || f.kind === 'text_list' || f.kind === 'inet_list';
+        const wide = f.kind === 'textarea' || f.kind === 'text_list' || f.kind === 'inet_list' || f.kind === 'url_list';
         return (
           <div key={f.key} className={wide ? 'sm:col-span-2' : undefined}>
             {f.kind === 'boolean' ? (
@@ -276,8 +296,16 @@ export function DetailFieldInputs({
               </label>
             ) : (
               <>
-                <Label htmlFor={id}>{f.label}{f.required && ' *'}</Label>
-                {f.kind === 'select' ? (
+                <Label htmlFor={f.kind === 'url_list' ? `${id}-0` : id}>
+                  {f.label}{f.required && f.kind !== 'url_list' && ' *'}
+                </Label>
+                {f.kind === 'url_list' ? (
+                  <CredentialUrlsEditor
+                    idPrefix={id}
+                    value={parseUrlDraft(value)}
+                    onChange={(list) => set(f.key, JSON.stringify(list))}
+                  />
+                ) : f.kind === 'select' ? (
                   <Select id={id} value={String(value ?? '')} onChange={(e) => set(f.key, e.target.value)}>
                     {!f.required && <option value="">—</option>}
                     {f.options?.map((o) => (

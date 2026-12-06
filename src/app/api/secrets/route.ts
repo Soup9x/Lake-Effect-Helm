@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { credentialUrlsSchema } from '@/lib/credentials/urls';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
@@ -58,6 +59,8 @@ const createSchema = z.object({
     .default('standard_user'),
   username: z.string().trim().max(200).optional(),
   url: z.string().trim().max(2000).optional(),
+  /** Every website with its match rule (1390). When given, the first one wins over `url`. */
+  urls: credentialUrlsSchema.optional(),
   notes: z.string().trim().max(4000).optional(),
   siteId: z.guid().nullable().optional(),
   criticality: z.number().int().min(1).max(5).default(3),
@@ -233,13 +236,14 @@ export const POST = tenantRoute(
     // and the offboarding export reading the credential's.
     await tx`
       INSERT INTO credential (
-        id, tenant_id, node_type, credential_type, username, url,
+        id, tenant_id, node_type, credential_type, username, url, urls,
         secret_id, is_break_glass
       )
       VALUES (
         ${node.id}::uuid, ${identity.tenantId}::uuid, 'credential',
         ${body.credentialType}::credential_type,
-        ${body.username ?? null}, ${body.url ?? null},
+        ${body.username ?? null}, ${body.urls?.[0]?.uri ?? body.url ?? null},
+        ${tx.json((body.urls ?? []) as never)}::jsonb,
         ${created.secretId}::uuid, ${body.isBreakGlass}
       )
     `;

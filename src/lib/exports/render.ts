@@ -16,6 +16,7 @@
  */
 import { PdfDocument } from './pdf';
 import type { CollectedExport, CredentialRecord } from './collect';
+import { DEFAULT_URL_MATCH, URL_MATCH_LABELS, readCredentialUrls } from '../credentials/urls';
 
 export interface RenderOptions {
   readonly kind: string;
@@ -352,6 +353,16 @@ function describeBytes(bytes: number): string {
   return `${(bytes / (1024 * 1024)).toFixed(1)} MB`;
 }
 
+/** One row per website (1390), its rule named when it is not the default. */
+function websiteRows(credential: CredentialRecord): (readonly [string, string])[] {
+  const urls = readCredentialUrls(credential.urls, credential.url);
+  if (urls.length === 0) return [['URL', '—']];
+  return urls.map((u, i) => [
+    urls.length === 1 ? 'URL' : `URL ${i + 1}`,
+    u.match === DEFAULT_URL_MATCH ? u.uri : `${u.uri} (${URL_MATCH_LABELS[u.match].label.toLowerCase()})`,
+  ] as const);
+}
+
 function credentialRows(
   credential: CredentialRecord,
   includeSecrets: boolean,
@@ -359,7 +370,7 @@ function credentialRows(
   const rows: (readonly [string, string])[] = [
     ['Type', credential.credential_type],
     ['Username', credential.username ?? '—'],
-    ['URL', credential.url ?? '—'],
+    ...websiteRows(credential),
     ['Sensitivity', credential.sensitivity ?? '—'],
   ];
 

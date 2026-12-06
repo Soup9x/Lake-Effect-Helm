@@ -52,6 +52,7 @@ import { ProxmoxProfileCard } from '@/components/proxmox-profile-card';
 import type { ProxmoxProfile } from '@/lib/proxmox/machines';
 import { proxmoxResourceUrl } from '@/lib/proxmox/links';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
+import { DEFAULT_URL_MATCH, URL_MATCH_LABELS, readCredentialUrls } from '@/lib/credentials/urls';
 import { detailFieldsFor, subnetMaskOf } from '@/lib/assets/detail-fields';
 import { ExternalCheckNote, type ExternalCheckState } from '@/components/external-check-note';
 import { readExternalCheckSetting } from '@/lib/external/settings';
@@ -420,7 +421,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
    * its rows from it, and Edit details writes through it. A kind with no
    * catalogue entry (a procedure, a flexible record) keeps the generic list.
    */
-  const detailFields = detailFieldsFor(node.node_type);
+  const detailFields = detailFieldsFor(node.node_type).filter((f) => !f.apiOnly);
   const fieldByKey = new Map(detailFields.map((f) => [f.key, f]));
   const detailLabel = (key: string) => fieldByKey.get(key)?.label ?? humanise(key);
   // A host address comes out of Postgres as 10.10.4.1/32; nobody writes the
@@ -731,9 +732,12 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
    * line at the right. The type is a badge on the card, not a row; anything
    * else the entry records follows the login rows.
    */
-  const LOGIN_KEYS = new Set(['username', 'url', 'credential_type']);
+  const LOGIN_KEYS = new Set(['username', 'url', 'urls', 'credential_type']);
   const username = isCredential && typeof detail.username === 'string' ? detail.username : null;
-  const website = isCredential && typeof detail.url === 'string' ? detail.url : null;
+  // Every website, each with its match rule (1390); `url` is the first of them.
+  const websites = isCredential
+    ? readCredentialUrls(detailRaw.urls, typeof detail.url === 'string' ? detail.url : null)
+    : [];
   const credentialType = isCredential && typeof detail.credential_type === 'string'
     ? humanise(detail.credential_type)
     : null;
@@ -811,31 +815,41 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
                 <TotpPanel nodeId={node.id} canReveal={canReveal} />
               </FieldRow>
             )}
-            {website !== null && (
-              <FieldRow label="Website">
+            {websites.map((site, i) => (
+              <FieldRow
+                key={`${i}-${site.uri}`}
+                label={websites.length === 1 ? 'Website' : `Website ${i + 1}`}
+                meta={
+                  site.match === DEFAULT_URL_MATCH ? undefined : (
+                    <Badge tone={site.match === 'never' ? 'neutral' : 'info'} title={URL_MATCH_LABELS[site.match].hint}>
+                      {URL_MATCH_LABELS[site.match].label}
+                    </Badge>
+                  )
+                }
+              >
                 <FieldLine
                   actions={
                     <>
-                      {openableUrl(website) && (
+                      {site.match !== 'regex' && openableUrl(site.uri) && (
                         <a
-                          href={openableUrl(website)!}
+                          href={openableUrl(site.uri)!}
                           target="_blank"
                           rel="noopener noreferrer"
                           className={iconActionClass}
                           title="Open in a new tab"
-                          aria-label="Open website"
+                          aria-label={`Open website ${i + 1}`}
                         >
                           <ExternalLink aria-hidden />
                         </a>
                       )}
-                      <CopyValueButton value={website} label="Copy website" size="md" />
+                      <CopyValueButton value={site.uri} label="Copy website" size="md" />
                     </>
                   }
                 >
-                  {website}
+                  <span className={site.match === 'regex' ? 'font-mono text-xs' : undefined}>{site.uri}</span>
                 </FieldLine>
               </FieldRow>
-            )}
+            ))}
             {otherFacts.map(([key, value]) => (
               <FieldRow key={key} label={detailLabel(key)}>
                 <FieldLine>{detailValue(key, value)}</FieldLine>

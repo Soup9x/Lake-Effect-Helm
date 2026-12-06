@@ -32,7 +32,9 @@ export type DetailFieldKind =
   | 'boolean'
   | 'select'
   | 'text_list'
-  | 'inet_list';
+  | 'inet_list'
+  /** A credential's websites, each with its match rule (1390); jsonb. */
+  | 'url_list';
 
 export interface DetailField {
   /** The column, which is also the key in the request body. */
@@ -49,6 +51,8 @@ export interface DetailField {
   max?: number;
   /** Shown in the form; written on save; never listed on the card. */
   hideOnCard?: boolean;
+  /** Accepted by the PATCH route for older callers; never shown in a form. */
+  apiOnly?: boolean;
 }
 
 const text = (key: string, label: string, hint?: string): DetailField =>
@@ -225,7 +229,18 @@ export const DETAIL_FIELDS: Readonly<Record<string, readonly DetailField[]>> = {
    */
   credential: [
     text('username', 'Username'),
-    text('url', 'URL', 'Where it is used: a sign-in page, a host, a console'),
+    /*
+     * Every website, each with how the browser extension matches it (1390).
+     * `url` is still a column, kept by a trigger as the first of these, so
+     * lists, search and exports that show one address keep working. Still
+     * accepted from API callers (it replaces the first website's address);
+     * the form writes `urls`.
+     */
+    { ...text('url', 'URL'), apiOnly: true },
+    {
+      key: 'urls', label: 'Websites', kind: 'url_list', pg: 'text::jsonb', required: true,
+      hint: 'Where it is used: a sign-in page, a host, a console',
+    },
     select('credential_type', 'Type', 'credential_type', CREDENTIAL_TYPES),
   ],
   license: [

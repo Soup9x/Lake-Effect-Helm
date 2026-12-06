@@ -15,16 +15,16 @@ import { extensionMayCall } from '../../src/lib/extension/routes';
 
 describe('working out the site', () => {
   it('normalises the host and finds its registrable domain', () => {
-    expect(siteOf('https://Portal.Acme-Corp.test./x?y')).toEqual({ host: 'portal.acme-corp.test', registrableDomain: 'acme-corp.test' });
-    expect(siteOf('https://admin.example.co.uk/')).toEqual({ host: 'admin.example.co.uk', registrableDomain: 'example.co.uk' });
+    expect(siteOf('https://Portal.Acme-Corp.test./x?y')).toMatchObject({ host: 'portal.acme-corp.test', registrableDomain: 'acme-corp.test' });
+    expect(siteOf('https://admin.example.co.uk/')).toMatchObject({ host: 'admin.example.co.uk', registrableDomain: 'example.co.uk' });
     // The private section of the list: one person's GitHub Pages site is not another's.
-    expect(siteOf('https://foo.github.io/')).toEqual({ host: 'foo.github.io', registrableDomain: 'foo.github.io' });
+    expect(siteOf('https://foo.github.io/')).toMatchObject({ host: 'foo.github.io', registrableDomain: 'foo.github.io' });
   });
 
   it('matches an IP address or an intranet name exactly, with no site around it', () => {
-    expect(siteOf('https://10.0.0.1:4443/')).toEqual({ host: '10.0.0.1', registrableDomain: null });
-    expect(siteOf('http://[::1]:8080/')).toEqual({ host: '[::1]', registrableDomain: null });
-    expect(siteOf('http://fileserver/')).toEqual({ host: 'fileserver', registrableDomain: null });
+    expect(siteOf('https://10.0.0.1:4443/')).toMatchObject({ host: '10.0.0.1', registrableDomain: null });
+    expect(siteOf('http://[::1]:8080/')).toMatchObject({ host: '[::1]', registrableDomain: null });
+    expect(siteOf('http://fileserver/')).toMatchObject({ host: 'fileserver', registrableDomain: null });
   });
 
   it('turns a Unicode lookalike into punycode, so it never equals the real host', () => {

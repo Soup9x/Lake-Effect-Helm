@@ -107,7 +107,9 @@ const PASSWORD_FIELDS: readonly ImportField[] = [
     aliases: ['secret', 'value', 'pass', 'loginpassword'] },
   { key: 'username', label: 'Username', maxLength: 200,
     aliases: ['user', 'login', 'loginname', 'loginusername'] },
-  { key: 'url', label: 'URL', maxLength: 2000,
+  // One website per line (1390), a rule other than base domain written in
+  // front as `[host] `; room for 20 of them.
+  { key: 'url', label: 'URL', maxLength: 42_000,
     aliases: ['website', 'uri', 'link', 'loginuri', 'loginurl', 'websiteaddress'] },
   { key: 'notes', label: 'Notes', maxLength: 4000, aliases: ['note', 'comment', 'comments', 'extra'] },
   { key: 'totpSeed', label: 'One-time code seed', maxLength: 4096,
