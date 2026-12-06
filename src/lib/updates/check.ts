@@ -210,7 +210,7 @@ async function fetchStatus(config: UpdateConfig): Promise<UpdateStatus> {
     accept: 'application/vnd.github+json',
     'x-github-api-version': '2022-11-28',
     // GitHub refuses API requests without one.
-    'user-agent': 'Lake-Effect-Helm-update-check',
+    'user-agent': 'Havron-Helm-update-check',
   };
   if (config.token) headers.authorization = `Bearer ${config.token}`;
 

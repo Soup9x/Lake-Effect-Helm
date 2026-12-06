@@ -1,5 +1,5 @@
 {
-  "name": "lake-effect-helm",
+  "name": "havron-helm",
   "version": "0.1.0",
   "private": true,
   "description": "Helm — multi-tenant MSP documentation and credential platform.",

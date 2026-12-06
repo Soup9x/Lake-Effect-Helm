@@ -17,6 +17,14 @@ something is the way it is, or when something breaks.
 
 ---
 
+> **Why `lake-effect-helm`?** Helm was first built for Lake Effect Technology,
+> now Havron Technology. The install folder (`/opt/lake-effect-helm`) and the
+> Docker Compose project name, and so every volume and container name below,
+> keep the old name on purpose. Docker cannot rename a volume, so changing the
+> project name would start Helm on new, empty volumes beside the old data, and
+> backup scripts, cron jobs and the updater all point at these names. They are
+> internal names only; nothing a person sees in Helm uses them.
+
 ## Quick Start (5-minute deployment)
 
 ```bash

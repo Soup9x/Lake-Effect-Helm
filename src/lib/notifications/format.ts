@@ -157,7 +157,7 @@ export function generic(event: NotificationEvent): unknown {
     organization: event.organizationName,
     occurredAt: event.occurredAt.toISOString(),
     data: event.payload,
-    source: 'lake-effect-helm',
+    source: 'havron-helm',
   };
 }
 

@@ -125,7 +125,7 @@ describe('password policy', () => {
   });
 
   it('rejects the passwords a stuffing run tries first', () => {
-    for (const candidate of ['password123', 'Password123', 'changeme', 'lakeeffecthelm']) {
+    for (const candidate of ['password123', 'Password123', 'changeme', 'havronhelm', 'lakeeffecthelm']) {
       expect(checkPasswordPolicy(candidate).ok).toBe(false);
     }
   });

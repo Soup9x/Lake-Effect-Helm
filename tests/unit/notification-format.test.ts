@@ -96,7 +96,7 @@ describe('generic', () => {
       severity: 'critical',
       tenant: 'Northwind Managed Services',
       organization: 'Acme Manufacturing',
-      source: 'lake-effect-helm',
+      source: 'havron-helm',
     });
     expect(body.data).toEqual(EVENT.payload);
   });

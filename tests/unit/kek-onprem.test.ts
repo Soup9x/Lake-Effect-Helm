@@ -295,10 +295,10 @@ describe('local master KEK provider', () => {
     it('takes the key ring label from HELM_KEK_ID', async () => {
       const provider = LocalMasterKekProvider.fromEnv({
         HELM_KEK_B64: key(),
-        HELM_KEK_ID: 'lake-effect-prod',
+        HELM_KEK_ID: 'havron-prod',
       });
       const generated = await provider.generateDek(tenantKeyContext(TENANT, 1));
-      expect(generated.kekId).toBe('lake-effect-prod/v1');
+      expect(generated.kekId).toBe('havron-prod/v1');
     });
   });
 });
