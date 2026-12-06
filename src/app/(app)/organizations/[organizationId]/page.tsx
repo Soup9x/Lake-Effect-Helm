@@ -4,6 +4,7 @@ import { isUuid } from '@/lib/ids';
 import { Boxes, CalendarClock, Cloud, ExternalLink, KeyRound, MapPin, Users } from 'lucide-react';
 import { ninjaOrganizationUrl } from '@/lib/ninja/links';
 import { action1OrganizationUrl } from '@/lib/action1/links';
+import { sentinelOneConsoleUrl } from '@/lib/sentinelone/links';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { PageBody, PageHeader } from '@/components/app-shell';
@@ -142,6 +143,22 @@ export default async function OrganizationPage({
       ORDER BY lower(a.name)
     `;
 
+    // The SentinelOne sites that import here (1340), with how many of this
+    // client's machines the sync keeps. Tenant-wide actors only, by
+    // sentinelone_site's RLS; anybody else gets none.
+    const sentinelone = await tx<{ s1_site_id: string; name: string; account_name: string | null;
+                                    seen_at: Date; base_url: string; agents: number }[]>`
+      SELECT s.s1_site_id, s.name, s.account_name, s.seen_at, c.base_url,
+             (SELECT count(*)::int FROM external_identity ei
+              JOIN asset_node n ON n.id = ei.node_id
+              WHERE ei.connection_id = c.id AND ei.external_type = 'sentinelone_agent'
+                AND n.organization_id = ${organizationId}::uuid) AS agents
+      FROM sentinelone_site s
+      JOIN integration_connection c ON c.id = s.connection_id
+      WHERE s.organization_id = ${organizationId}::uuid
+      ORDER BY lower(s.name)
+    `;
+
     // The Proxmox clusters that import here (1110). integration_connection is
     // tenant-wide actors' only, so anybody else gets none.
     const proxmox = await tx<{ id: string; display_name: string; base_url: string; last_success_at: Date | null }[]>`
@@ -153,7 +170,7 @@ export default async function OrganizationPage({
     return {
       organization, sites, contacts, assets, credentials, expiries,
       health, pinned, folders, documents, pages,
-      recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, proxmox,
+      recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, sentinelone, proxmox,
       canWriteOrganization: session.permissions.includes('organization:write'),
       canDeleteDocuments: session.permissions.includes('asset:delete'),
       canReadAudit: session.permissions.includes('audit:read'),
@@ -187,7 +204,7 @@ export default async function OrganizationPage({
     organization, sites, contacts, assets, credentials, expiries, health, pinned,
     folders, documents, pages, recentlyUpdated, recentlyViewed, activity, runs,
     canDeleteDocuments, canReadAudit, canSeeAccessCounts,
-    documentationHealth, canWriteOrganization, ninja, action1, proxmox,
+    documentationHealth, canWriteOrganization, ninja, action1, sentinelone, proxmox,
   } = data;
 
   // Which image the avatar loads, and the same rule the clients list and the
@@ -359,6 +376,23 @@ export default async function OrganizationPage({
                 </a>
               ) : null;
             })}
+          </p>
+        )}
+        {sentinelone.length > 0 && (
+          <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-muted"
+            title={`Kept current by the SentinelOne sync, from ${sentinelone.map((s) => s.account_name ? `${s.account_name} › ${s.name}` : s.name).join(', ')}`}>
+            <span className="flex items-center gap-1.5 text-ink">
+              <Cloud className="size-3.5 text-ink-faint" aria-hidden />
+              SentinelOne · synced {formatDateTime(
+                new Date(Math.max(...sentinelone.map((s) => s.seen_at.getTime()))).toISOString())}
+            </span>
+            <span className="text-xs">
+              {sentinelone[0]!.agents} {sentinelone[0]!.agents === 1 ? 'agent' : 'agents'}
+            </span>
+            <a href={sentinelOneConsoleUrl(sentinelone[0]!.base_url)} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-brand hover:underline">
+              Open in SentinelOne <ExternalLink className="size-3" aria-hidden />
+            </a>
           </p>
         )}
         {proxmox.length > 0 && (
