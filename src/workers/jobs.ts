@@ -25,6 +25,7 @@
  *                                                       11  accounts.email
  *                                                       12  proxmox.sync
  *                                                       13  action1.sync
+ *                                                       14  sentinelone.sync
  *
  * 03 belonged to integration.sync, the generic RMM/PSA adapter, removed because
  * nothing could configure a connection for it. Do not reuse it: an old worker
@@ -44,6 +45,7 @@ import { m365SyncJob } from './m365-sync';
 import { accountEmailJob } from './account-email';
 import { proxmoxSyncJob } from './proxmox-sync';
 import { action1SyncJob } from './action1-sync';
+import { sentinelOneSyncJob } from './sentinelone-sync';
 import type { Job } from './runtime';
 
 export function allJobs(): Job[] {
@@ -93,5 +95,7 @@ export function allJobs(): Job[] {
     proxmoxSyncJob(),
     // Action1 endpoint sync (1160). Idle until a connection is saved.
     action1SyncJob(),
+    // SentinelOne agent sync (1340). Idle until a connection is saved.
+    sentinelOneSyncJob(),
   ];
 }

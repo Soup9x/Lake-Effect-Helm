@@ -22,11 +22,12 @@
  * grid that minted codes for eighty rows on render would be eighty audited
  * reveals nobody asked for.
  */
-import { useCallback, useMemo, useState } from 'react';
-import { useSearchParams } from 'next/navigation';
+import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
+import { useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArchiveRestore, CopyPlus, ExternalLink, EyeOff, KeyRound, Lock, Pencil, Trash2,
+  ArchiveRestore, CheckCircle2, CopyPlus, ExternalLink, EyeOff, FolderInput, KeyRound, Lock, Pencil,
+  Trash2, X,
 } from 'lucide-react';
 import { BulkBar, type BulkTarget } from '../bulk-bar';
 import { CopyEntryDialog } from '../copy-entry-dialog';
@@ -42,6 +43,26 @@ import type { SiteValues } from '@/lib/sites/values';
 import { RowPermissionsDialog, type RowPermissions } from './row-permissions-dialog';
 import { Badge } from '../ui/badge';
 import { formatDate } from '@/lib/ui/format';
+import type { FolderRow } from '@/lib/ui/documents';
+import {
+  ClipboardBanner, MoveDocumentsDialog, blockedDestinations, describeItems, folderName,
+  moveDocuments, useDocumentClipboard, type MoveItem,
+} from './document-move';
+
+/**
+ * A client's Documents list, which can move things between folders: drag a
+ * row onto a folder, Cut and Paste here, or Move to…
+ */
+export interface DocumentsContext {
+  organizationId: string;
+  /** The folder being looked at; null at the top. */
+  currentFolderId: string | null;
+  /** Every folder of the client, for the destinations. */
+  folders: FolderRow[];
+  /** The folder above, inside a folder; null at the top. */
+  upHref: string | null;
+}
+import { cn } from '@/lib/ui/cn';
 
 export interface CategoryRecord {
   id: string;
@@ -133,6 +154,7 @@ export function CategoryGrid({
   emptyMessage,
   omitColumns,
   archivable = true,
+  documents,
 }: {
   records: readonly CategoryRecord[];
   total: number;
@@ -154,6 +176,8 @@ export function CategoryGrid({
   omitColumns?: readonly ('secondary' | 'type' | 'extra' | 'updatedBy')[] | undefined;
   /** False where the rows have no archive, so Include archived would do nothing. */
   archivable?: boolean | undefined;
+  /** Documents only: turns on moving between folders. */
+  documents?: DocumentsContext | undefined;
 }) {
   const params = useSearchParams();
   const query = params?.get('q') ?? '';
@@ -174,6 +198,23 @@ export function CategoryGrid({
   const [selected, setSelected] = useState<string[]>([]);
   const [clearSignal, setClearSignal] = useState(0);
 
+  // Moving documents (drag and drop, Cut and Paste, Move to…).
+  const router = useRouter();
+  const [, startTransition] = useTransition();
+  const canMove = canWrite && documents !== undefined;
+  const [moving, setMoving] = useState<MoveItem[] | null>(null);
+  const [notice, setNotice] = useState<{ tone: 'ok' | 'error'; text: string } | null>(null);
+  const [pasting, setPasting] = useState(false);
+  const { clip, cut, clear: clearClip } = useDocumentClipboard(documents?.organizationId ?? '');
+  const asItem = useCallback(
+    (r: CategoryRecord): MoveItem => ({ id: r.id, name: r.name, isFolder: r.removeKind === 'folder' }),
+    [],
+  );
+  const clearSelection = useCallback(() => {
+    setSelected([]);
+    setClearSignal((n) => n + 1);
+  }, []);
+
   // Checkboxes only where every row (folders aside) is one bulk kind: see the
   // header. A list mixing two would need two kinds of bulk action.
   const bulkTarget = useMemo<BulkTarget | null>(() => {
@@ -181,13 +222,72 @@ export function CategoryGrid({
       records.filter((r) => r.removeKind !== 'folder').map((r) => (r.removeKind ? BULK_OF[r.removeKind] : undefined)),
     );
     const [only] = kinds;
+    // A Documents list may hold only folders, which are still movable.
+    if (documents && kinds.size === 0) return 'document';
     return kinds.size === 1 && only ? only : null;
-  }, [records]);
+  }, [records, documents]);
   const selectable = canWrite && bulkTarget !== null;
   const chosen = useMemo(() => {
     const ids = new Set(selected);
     return records.filter((r) => ids.has(r.id));
   }, [records, selected]);
+  const chosenFolders = chosen.some((r) => r.removeKind === 'folder');
+
+  /** Send a move, then say what happened above the list. */
+  const runMove = useCallback(async (items: MoveItem[], folderId: string | null) => {
+    if (!documents) return false;
+    setNotice(null);
+    const refusal = await moveDocuments(items.map((i) => i.id), folderId);
+    if (refusal) {
+      setNotice({ tone: 'error', text: refusal });
+      return false;
+    }
+    setNotice({ tone: 'ok', text: `Moved ${describeItems(items)} to ${folderName(documents.folders, folderId)}.` });
+    clearSelection();
+    startTransition(() => router.refresh());
+    return true;
+  }, [documents, clearSelection, router]);
+
+  const cutSelection = useCallback(() => {
+    if (!documents || chosen.length === 0) return;
+    cut(chosen.map(asItem), documents.currentFolderId);
+    clearSelection();
+    setNotice(null);
+  }, [documents, chosen, cut, asItem, clearSelection]);
+
+  const paste = useCallback(async () => {
+    if (!documents || !clip || clip.fromFolderId === documents.currentFolderId) return;
+    setPasting(true);
+    try {
+      if (await runMove(clip.items, documents.currentFolderId)) clearClip();
+    } finally {
+      setPasting(false);
+    }
+  }, [documents, clip, runMove, clearClip]);
+
+  // Ctrl+X / Ctrl+V (Cmd on a Mac), as in a file manager. Never while typing.
+  useEffect(() => {
+    if (!canMove) return;
+    const onKey = (event: KeyboardEvent) => {
+      if (!(event.ctrlKey || event.metaKey) || event.altKey || event.shiftKey) return;
+      const el = event.target as HTMLElement | null;
+      // A ticked checkbox keeps focus, so a checkbox is not "typing"; a text box is.
+      const typing = el && (el.isContentEditable || ['TEXTAREA', 'SELECT'].includes(el.tagName)
+        || (el.tagName === 'INPUT' && !['checkbox', 'radio'].includes((el as HTMLInputElement).type)));
+      if (typing) return;
+      if (window.getSelection()?.toString()) return;
+      const key = event.key.toLowerCase();
+      if (key === 'x' && chosen.length > 0) {
+        event.preventDefault();
+        cutSelection();
+      } else if (key === 'v' && clip) {
+        event.preventDefault();
+        void paste();
+      }
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [canMove, chosen.length, clip, cutSelection, paste]);
   // Make copies: entries of a copyable kind, contacts, locations, and written
   // documents (an uploaded file's stored bytes are not duplicated).
   const copyable =
@@ -207,14 +307,18 @@ export function CategoryGrid({
    */
   const actionsFor = useCallback((record: CategoryRecord) => {
     const kind = record.removeKind;
+    const moveTo = canMove && (kind === 'folder' || kind === 'document' || kind === 'page')
+      ? [{ label: 'Move to…', icon: FolderInput, onClick: () => setMoving([asItem(record)]) }]
+      : [];
     if (record.folder) {
       return canWrite && kind
-        ? [{ label: 'Delete', icon: Trash2, tone: 'danger' as const,
+        ? [...moveTo, { label: 'Delete', icon: Trash2, tone: 'danger' as const,
              onClick: () => setRemoving({ record, mode: 'remove' }) }]
         : [];
     }
     if (record.archived) {
       return [
+        ...moveTo,
         ...(canWrite && kind && supportsMode(kind, 'restore')
           ? [{ label: 'Restore', icon: ArchiveRestore, onClick: () => setRemoving({ record, mode: 'restore' }) }]
           : []),
@@ -238,6 +342,7 @@ export function CategoryGrid({
       ...(canWrite && record.editSite
         ? [{ label: 'Edit', icon: Pencil, onClick: () => setEditingSite(record) }]
         : []),
+      ...moveTo,
       ...(canWrite && isCopyable(record.nodeType)
         ? [{ label: 'Make a copy', icon: CopyPlus, onClick: () => setCopying(record) }]
         : []),
@@ -253,7 +358,7 @@ export function CategoryGrid({
           }]
         : []),
     ];
-  }, [canWrite, canDelete]);
+  }, [canWrite, canDelete, canMove, asItem]);
 
   const rows = useMemo<Row[]>(
     () =>
@@ -262,7 +367,8 @@ export function CategoryGrid({
         record,
         ...(record.flagged ? { flagged: true } : {}),
         ...(record.folder
-          ? { folder: { label: record.name, ...record.folder }, unselectable: true }
+          // Ticked only where it can be moved: a folder has no other bulk action.
+          ? { folder: { label: record.name, ...record.folder }, ...(canMove ? {} : { unselectable: true }) }
           : {}),
         // Lowercased once here rather than per keystroke in the table.
         search: [record.name, record.subtext, record.secondary, record.type, record.extra,
@@ -272,8 +378,25 @@ export function CategoryGrid({
           .toLowerCase(),
         actions: actionsFor(record),
       })),
-    [records, actionsFor],
+    [records, actionsFor, canMove],
   );
+
+  const drag = useMemo(() => {
+    if (!canMove || !documents) return undefined;
+    const byId = new Map(records.map((r) => [r.id, r]));
+    const items = (ids: readonly string[]) =>
+      ids.map((id) => byId.get(id)).filter((r): r is CategoryRecord => !!r).map(asItem);
+    const parentId = documents.folders.find((f) => f.id === documents.currentFolderId)?.parentId ?? null;
+    return {
+      canDrag: (row: Row) => ['folder', 'document', 'page'].includes(row.record.removeKind ?? ''),
+      canDropInto: (ids: readonly string[], folderId: string | null) =>
+        folderId === null || !blockedDestinations(documents.folders, items(ids)).has(folderId),
+      onDrop: (ids: string[], folderId: string | null) => void runMove(items(ids), folderId),
+      up: documents.currentFolderId
+        ? { label: `Up to ${folderName(documents.folders, parentId)}`, href: documents.upHref ?? '#', folderId: parentId }
+        : null,
+    };
+  }, [canMove, documents, records, asItem, runMove]);
 
   const columns = useMemo<Column<Row>[]>(
     () => ([
@@ -397,8 +520,40 @@ export function CategoryGrid({
           <ColumnMenu columns={choices} hidden={hidden} onToggle={toggle} onReset={reset} />
         }
       />
+      {canMove && documents && clip && (
+        <ClipboardBanner
+          clip={clip}
+          folders={documents.folders}
+          currentFolderId={documents.currentFolderId}
+          busy={pasting}
+          onPaste={() => void paste()}
+          onCancel={clearClip}
+        />
+      )}
+      {notice && (
+        <div
+          role={notice.tone === 'error' ? 'alert' : 'status'}
+          className={cn(
+            'mx-6 mb-3 flex items-start gap-2 rounded-md border px-3 py-2 text-sm',
+            notice.tone === 'error' ? 'border-danger/30 bg-danger/5 text-danger' : 'border-ok/30 bg-ok/5 text-ok',
+          )}
+        >
+          {notice.tone === 'ok' && <CheckCircle2 className="mt-0.5 size-4 shrink-0" aria-hidden />}
+          <span className="flex-1">{notice.text}</span>
+          <button type="button" onClick={() => setNotice(null)} className="rounded p-0.5 hover:bg-surface-sunken">
+            <X className="size-3.5" aria-hidden />
+            <span className="sr-only">Dismiss</span>
+          </button>
+        </div>
+      )}
+      {canMove && !clip && !notice && records.length > 0 && (
+        <p className="mx-6 mb-2 text-xs text-ink-faint">
+          Drag a file or folder onto a folder to move it, or tick some and use Move to… or Cut.
+        </p>
+      )}
       <DataTable
         rows={rows}
+        drag={drag}
         columns={columns}
         hiddenColumns={hidden}
         query={query}
@@ -416,11 +571,28 @@ export function CategoryGrid({
           archived={chosen.every((r) => r.archived)}
           copyable={copyable}
           deletable={deletable}
+          move={canMove ? { onMoveTo: () => setMoving(chosen.map(asItem)), onCut: cutSelection } : undefined}
+          moveOnly={chosenFolders}
           // Clears both halves: this copy, which hides the bar, and the
           // table's own set, which owns the checkboxes.
           onClear={() => {
             setSelected([]);
             setClearSignal((n) => n + 1);
+          }}
+        />
+      )}
+
+      {documents && moving && (
+        <MoveDocumentsDialog
+          items={moving}
+          folders={documents.folders}
+          currentFolderId={documents.currentFolderId}
+          open
+          onOpenChange={(next) => { if (!next) setMoving(null); }}
+          onMoved={(text) => {
+            setNotice({ tone: 'ok', text });
+            clearSelection();
+            startTransition(() => router.refresh());
           }}
         />
       )}

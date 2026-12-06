@@ -1,6 +1,7 @@
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { CategoryGrid, type CategoryRecord } from '@/components/shell/category-grid';
+import { LICENCE_SEAT_COLUMNS } from '@/lib/ui/licence-columns';
 import { ViewHeader } from '@/components/shell/view-header';
 import { GlobalListFilters } from '@/components/global-list-filters';
 import {
@@ -55,7 +56,11 @@ export default async function GlobalAssetsPage({
     nodeType: r.node_type,
     archived: r.archived,
     permissions: { internalOnly: r.is_internal_only },
-    cells: { location: r.site_name },
+    cells: {
+      location: r.site_name,
+      seatsUsed: r.seats_used == null ? null : String(r.seats_used),
+      seatsPurchased: r.seats_purchased == null ? null : String(r.seats_purchased),
+    },
   }));
 
   return (
@@ -83,7 +88,12 @@ export default async function GlobalAssetsPage({
         labels={{ secondary: 'Type', type: 'Status', extra: 'Client' }}
         actorRoleRank={data.actorRoleRank}
         columnScope="global-assets"
-        extraColumns={[{ key: 'location', header: 'Location' }]}
+        extraColumns={[
+          { key: 'location', header: 'Location' },
+          // Seats only mean something on licences, so they show when the list
+          // is narrowed to Licences rather than as a dash on every other row.
+          ...(filters.type === 'license' ? LICENCE_SEAT_COLUMNS : []),
+        ]}
       />
     </>
   );
