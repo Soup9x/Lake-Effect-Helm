@@ -153,6 +153,8 @@ export const fieldViewPolicy = pgTable('field_view_policy', {
 export const extensionPolicy = pgTable('extension_policy', {
   tenantId: uuid('tenant_id').primaryKey().references(() => tenant.id, { onDelete: 'cascade' }),
   requireLock: boolean('require_lock').notNull().default(false),
+  /** 1400: lowest role rank allowed to fill Elevated passwords from the extension; null = nobody. */
+  elevatedFillMinRank: integer('elevated_fill_min_rank'),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
   updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
 });

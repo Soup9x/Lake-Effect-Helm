@@ -58,7 +58,10 @@ function done(message: string): void {
 function failed(message: string, retry: HTMLButtonElement): void {
   retry.disabled = false;
   body.querySelector('.frame-note.error')?.remove();
-  body.prepend(el('p', { class: 'frame-note error' }, message));
+  const note = el('p', { class: 'frame-note error' }, message);
+  body.prepend(note);
+  // Clears itself after a while (0.10.1); the bar's buttons stay.
+  setTimeout(() => note.remove(), 8000);
 }
 
 async function render(): Promise<void> {

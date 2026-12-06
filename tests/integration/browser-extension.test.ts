@@ -468,6 +468,39 @@ describe('looking up and copying', () => {
     expect(causes.map((c) => c.cause)).toEqual(['not_permitted_for_extension', 'not_permitted_for_extension']);
   });
 
+  it('fills an Elevated password only for the roles an administrator chose (1400)', async () => {
+    const path = `/api/secrets/${elevated.secretId}/reveal`;
+    const fill = () => reveal(signed(device, token, path, 'POST', { purpose: 'autofill' }), params('secretId', elevated.secretId));
+    const adminEntry = async () => (await lookup('https://admin.acme-corp.test/')).entries.find((e) => e.name === 'Acme admin console')!;
+    const setRank = (rank: number | null) => su((sql) => sql`
+      INSERT INTO extension_policy (tenant_id, elevated_fill_min_rank) VALUES (${IDS.tenant1}::uuid, ${rank})
+      ON CONFLICT (tenant_id) DO UPDATE SET elevated_fill_min_rank = EXCLUDED.elevated_fill_min_rank`);
+    try {
+      // Tier 2 and above: this Tier 1 technician is still refused.
+      await setRank(60);
+      expect((await adminEntry()).passwordCopyable).toBe(false);
+      expect((await fill()).status).toBe(403);
+
+      // Down to Tier 1: filled, and audited as a fill.
+      await setRank(40);
+      const entry = await adminEntry();
+      expect(entry).toMatchObject({ passwordCopyable: true, passwordHeldReason: null });
+      const response = await fill();
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect((await json<{ value: string }>(response)).value).toBe('elevated-password-77');
+
+      // Critical never, whatever the setting.
+      await su((sql) => sql`UPDATE secret SET sensitivity = 'critical', requires_step_up = true, requires_reason = true
+                            WHERE id = ${elevated.secretId}::uuid`);
+      expect((await adminEntry()).passwordCopyable).toBe(false);
+      expect((await fill()).status).toBe(403);
+    } finally {
+      await su((sql) => sql`UPDATE secret SET sensitivity = 'elevated', requires_step_up = false, requires_reason = false
+                            WHERE id = ${elevated.secretId}::uuid`);
+      await setRank(null);
+    }
+  });
+
   it('fills a standard password, audited as a fill, and nothing above standard', async () => {
     const path = `/api/secrets/${portal.secretId}/reveal`;
     const response = await reveal(signed(device, token, path, 'POST', { purpose: 'autofill' }), params('secretId', portal.secretId));

@@ -93,14 +93,17 @@ function icon(name: keyof typeof ICONS): SVGSVGElement {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long an error or notice stays before it clears itself. */
+const NOTICE_MS = 8000;
 
 function setStatus(message: string, tone: 'muted' | 'error' | 'ok' = 'muted'): void {
   clearTimeout(toastTimer);
   status.textContent = message;
   status.className = `toast ${tone}`;
   status.hidden = message === '';
-  // Errors stay until the next action; a confirmation goes on its own.
-  if (tone !== 'error' && message) toastTimer = setTimeout(() => { status.hidden = true; }, 2500);
+  // A confirmation goes quickly; an error stays long enough to read, then
+  // clears on its own too (0.10.1, Nolan asked).
+  if (message) toastTimer = setTimeout(() => { status.hidden = true; }, tone === 'error' ? NOTICE_MS : 2500);
 }
 
 function el(tag: string, attrs: Record<string, string>, ...children: (Node | string)[]): HTMLElement {

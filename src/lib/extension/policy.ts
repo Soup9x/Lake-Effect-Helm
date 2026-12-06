@@ -32,18 +32,41 @@ export const LOCK_REPORTING_VERSION = '0.7.0';
 
 export interface ExtensionPolicy {
   requireLock: boolean;
+  /**
+   * 1400: the lowest role rank whose extension may copy and fill Elevated
+   * passwords (60 Tier 2, 80 Tier 3, 100 Super Administrator); null = nobody.
+   */
+  elevatedFillMinRank: number | null;
   updatedAt: Date | null;
 }
 
 export async function readExtensionPolicy(tx: HelmTx): Promise<ExtensionPolicy> {
-  const [row] = await tx<{ require_lock: boolean; updated_at: Date | null }[]>`
+  const [row] = await tx<{ require_lock: boolean; updated_at: Date | null; elevated_fill_min_rank: number | null }[]>`
     SELECT * FROM helm.extension_policy()
   `;
-  return { requireLock: row?.require_lock ?? false, updatedAt: row?.updated_at ?? null };
+  return {
+    requireLock: row?.require_lock ?? false,
+    elevatedFillMinRank: row?.elevated_fill_min_rank ?? null,
+    updatedAt: row?.updated_at ?? null,
+  };
 }
 
-export async function writeExtensionPolicy(tx: HelmTx, input: { requireLock: boolean }): Promise<void> {
-  await tx`SELECT helm.set_extension_policy(${input.requireLock}::boolean)`;
+export async function writeExtensionPolicy(
+  tx: HelmTx,
+  input: { requireLock?: boolean | undefined; elevatedFillMinRank?: number | null | undefined },
+): Promise<void> {
+  if (input.requireLock !== undefined) {
+    await tx`SELECT helm.set_extension_policy(${input.requireLock}::boolean)`;
+  }
+  if (input.elevatedFillMinRank !== undefined) {
+    await tx`SELECT helm.set_extension_elevated_fill(${input.elevatedFillMinRank}::integer)`;
+  }
+}
+
+/** Whether the person on this request may have Elevated passwords from the extension (1400). */
+export async function mayFillElevated(tx: HelmTx): Promise<boolean> {
+  const [row] = await tx<{ ok: boolean }[]>`SELECT helm.extension_may_fill_elevated() AS ok`;
+  return row?.ok ?? false;
 }
 
 const OPEN_WITHOUT_A_LOCK: readonly [method: string, path: string][] = [

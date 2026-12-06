@@ -32,6 +32,19 @@ function note(text: string, tone: 'muted' | 'error' = 'muted'): HTMLElement {
   return el('p', { class: `frame-note ${tone}` }, text);
 }
 
+/** How long a message over the list stays before it clears itself (0.10.1). */
+const NOTICE_MS = 8000;
+let noticeTimer: ReturnType<typeof setTimeout> | undefined;
+
+/** One message over the list at a time, gone again after NOTICE_MS. */
+function flash(text: string, tone: 'muted' | 'error'): void {
+  clearTimeout(noticeTimer);
+  body.querySelector('.frame-note')?.remove();
+  const node = note(text, tone);
+  body.prepend(node);
+  noticeTimer = setTimeout(() => node.remove(), NOTICE_MS);
+}
+
 async function render(): Promise<void> {
   const view = await ask<MenuView>({ kind: 'helm-menu-view' });
   if (!view) {
@@ -68,10 +81,9 @@ async function render(): Promise<void> {
       void ask<{ ok: boolean; message?: string }>({ kind: 'helm-menu-fill', key: entry.key }).then((result) => {
         button.disabled = false;
         // One message at a time: a second click replaces the first, rather
-        // than stacking the same sentence above the list again.
-        body.querySelector('.frame-note')?.remove();
-        if (!result?.ok) body.prepend(note(result?.message ?? 'Helm could not fill this page.', 'error'));
-        else if (result.message) body.prepend(note(result.message));
+        // than stacking the same sentence above the list again; it clears itself.
+        if (!result?.ok) flash(result?.message ?? 'Helm could not fill this page.', 'error');
+        else if (result.message) flash(result.message, 'muted');
       });
     });
     list.append(el('li', {}, button));
