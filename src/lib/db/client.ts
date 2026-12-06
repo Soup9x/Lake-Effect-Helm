@@ -72,7 +72,7 @@ function baseOptions(): postgres.Options<NoCustomTypes> {
       ),
       // Shows up in pg_stat_activity and the server log; worth having when
       // four roles connect to the same database.
-      application_name: 'lake-effect-helm',
+      application_name: 'havron-helm',
     },
     onnotice: () => {},
   };

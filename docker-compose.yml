@@ -18,6 +18,10 @@
 # Run `./deploy/init-secrets.sh` once and it handles all three.
 # =============================================================================
 
+# Kept from before the Havron rename, deliberately: Compose prefixes every
+# volume with this name, and Docker cannot rename a volume, so changing it would
+# start Helm on new, empty volumes and leave the data behind. See the note at
+# the top of docs/deployment/docker-on-prem.md.
 name: lake-effect-helm
 
 x-helm-image: &helm-image

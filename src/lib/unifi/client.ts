@@ -246,7 +246,7 @@ async function get<T>(target: UnifiTarget, path: string): Promise<T> {
         headers: {
           'X-API-KEY': target.apiKey,
           accept: 'application/json',
-          'user-agent': 'lake-effect-helm/1 (+network-inventory)',
+          'user-agent': 'havron-helm/1 (+network-inventory)',
         },
         timeout: timeoutMs,
       },
@@ -573,7 +573,7 @@ export async function registerWebhook(
           accept: 'application/json',
           'content-type': 'application/json',
           'content-length': Buffer.byteLength(payload),
-          'user-agent': 'lake-effect-helm/1 (+network-inventory)',
+          'user-agent': 'havron-helm/1 (+network-inventory)',
         },
         timeout: timeoutMs,
       } satisfies RequestOptions,

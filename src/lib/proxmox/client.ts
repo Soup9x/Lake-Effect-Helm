@@ -87,7 +87,7 @@ export async function get<T = unknown>(target: ProxmoxTarget, path: string, time
       headers: {
         authorization: `PVEAPIToken=${target.tokenId}=${target.tokenSecret}`,
         accept: 'application/json',
-        'user-agent': 'lake-effect-helm/1 (+proxmox-inventory)',
+        'user-agent': 'havron-helm/1 (+proxmox-inventory)',
       },
       pinnedSha256: target.pinnedSha256,
       timeoutMs: timeoutMs ?? target.timeoutMs ?? DEFAULT_TIMEOUT_MS,

@@ -190,7 +190,7 @@ export class FakeRdap {
         }
         if (mode === 'not-found') { res.writeHead(404); res.end('{}'); return; }
         if (mode === 'forbidden-anonymous'
-          && !req.headers['user-agent']?.startsWith('lake-effect-helm/')) {
+          && !req.headers['user-agent']?.startsWith('havron-helm/')) {
           res.writeHead(403); res.end('forbidden'); return;
         }
         if (mode === 'rate-limited') { res.writeHead(429); res.end('slow down'); return; }

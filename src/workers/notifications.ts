@@ -380,7 +380,7 @@ async function deliverOne(
     'content-type': 'application/json',
     // Named so a receiver can filter Helm's traffic and so a platform's abuse
     // logs say who was calling.
-    'user-agent': 'lake-effect-helm/1 (+notifications)',
+    'user-agent': 'havron-helm/1 (+notifications)',
     ...delivery.custom_headers,
   };
 

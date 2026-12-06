@@ -182,7 +182,9 @@ const BANNED = new Set([
   'administrator', 'letmein', 'welcome', 'welcome1', 'qwerty', 'qwerty123',
   'iloveyou', 'monkey', 'dragon', 'sunshine', 'princess', 'football',
   'changeme', 'default', 'secret', 'trustno1', 'abc123', 'test123',
-  'helm', 'lakeeffect', 'lakeeffecthelm', 'msp', 'itglue', 'hudu',
+  'helm', 'havron', 'havronhelm', 'havrontechnology', 'msp', 'itglue', 'hudu',
+  // The company's former name: still the first thing somebody who knows us guesses.
+  'lakeeffect', 'lakeeffecthelm',
 ]);
 
 export interface PasswordPolicyContext {

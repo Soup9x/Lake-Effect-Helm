@@ -80,7 +80,7 @@ const SETTINGS = {
   slug: 'company-sso',
   displayName: 'Company SSO',
   issuer: 'https://id.example.test/application/o/helm',
-  clientId: 'lake-effect-helm',
+  clientId: 'havron-helm',
   scopes: ['openid', 'profile', 'email'],
   allowSignup: false,
   linkByEmail: true,
@@ -395,7 +395,7 @@ describe('custody of the client secret', () => {
 
     const resolved = await oidcForTenant(IDS.tenant1);
     expect(resolved?.clientSecret).toBe(CLIENT_SECRET);
-    expect(resolved?.clientId).toBe('lake-effect-helm');
+    expect(resolved?.clientId).toBe('havron-helm');
     expect(resolved?.linkByEmail).toBe(true);
     expect(resolved?.allowSignup).toBe(false);
   });
@@ -462,7 +462,7 @@ describe('what the public sign-in page may know', () => {
     await putOidc(request('PUT', SETTINGS));
 
     const resolved = await oidcBySlug('company-sso');
-    expect(resolved?.clientId).toBe('lake-effect-helm');
+    expect(resolved?.clientId).toBe('havron-helm');
     expect(await oidcBySlug('no-such-provider')).toBeNull();
   });
 
