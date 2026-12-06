@@ -22,6 +22,7 @@
  */
 import type { HelmTx } from '../db/client';
 import { matchUris, readCredentialUrls, type PageForMatch } from '../credentials/urls';
+import { mayFillElevated } from './policy';
 import type { Site } from './site';
 import type { ExtensionEntry } from './types';
 
@@ -52,8 +53,25 @@ interface PersonalRow {
   exact: boolean | null;
 }
 
-function clientEntry(r: ClientRow, matched: boolean): ExtensionEntry {
+/** Why a client credential's password stays in Helm, as the extension tells the person. */
+function heldReason(r: ClientRow, hasPassword: boolean, elevatedOk: boolean): string | null {
+  if (!hasPassword) return null;
+  if (r.sensitivity === 'critical' || (r.sensitivity === 'elevated' && !elevatedOk)) {
+    const level = r.sensitivity === 'critical' ? 'Critical' : 'Elevated';
+    return r.sensitivity === 'critical'
+      ? 'It is marked Critical in Helm, and the extension never fills Critical passwords. Copy it from Helm.'
+      : `It is marked ${level} in Helm, and the extension only fills Standard passwords for you. Copy it from Helm, or ask an administrator about "Elevated passwords" under Browser extensions.`;
+  }
+  if (r.requires_step_up) {
+    return 'Helm asks for your password again before showing it, which the extension cannot do. Copy it from Helm, or turn that off there.';
+  }
+  return null;
+}
+
+function clientEntry(r: ClientRow, matched: boolean, elevatedOk = false): ExtensionEntry {
   const hasPassword = r.secret_id !== null && r.sensitivity !== null;
+  // 1400: Elevated too, when an administrator allows it for this person's role.
+  const level = r.sensitivity === 'standard' || (r.sensitivity === 'elevated' && elevatedOk);
   return {
     kind: 'client',
     id: r.id,
@@ -65,7 +83,8 @@ function clientEntry(r: ClientRow, matched: boolean): ExtensionEntry {
     match: matched ? (r.exact ? 'host' : 'site') : null,
     hasPassword,
     hasTotp: r.has_totp,
-    passwordCopyable: hasPassword && r.sensitivity === 'standard' && r.requires_step_up === false,
+    passwordCopyable: hasPassword && level && r.requires_step_up === false,
+    passwordHeldReason: heldReason(r, hasPassword, elevatedOk),
     requiresReason: r.requires_reason === true,
     secretId: hasPassword ? r.secret_id : null,
   };
@@ -84,6 +103,7 @@ function personalEntry(r: PersonalRow, matched: boolean): ExtensionEntry {
     hasPassword: r.has_password,
     hasTotp: r.has_totp,
     passwordCopyable: r.has_password,
+    passwordHeldReason: null,
     requiresReason: false,
     secretId: null,
   };
@@ -160,6 +180,7 @@ export async function matchSite(tx: HelmTx, site: Site): Promise<ExtensionEntry[
     LIMIT ${CANDIDATES}
   `;
 
+  const elevatedOk = await mayFillElevated(tx);
   // Exact-host matches first, then same-site ones; the SQL order within each.
   const ranked = <T extends { exact: boolean | null }>(rows: T[]): T[] =>
     [...rows.filter((r) => r.exact), ...rows.filter((r) => !r.exact)].slice(0, LIMIT);
@@ -178,7 +199,7 @@ export async function matchSite(tx: HelmTx, site: Site): Promise<ExtensionEntry[
   );
 
   return [
-    ...clientMatches.map((r) => clientEntry(r, true)),
+    ...clientMatches.map((r) => clientEntry(r, true, elevatedOk)),
     ...personalMatches.map((r) => personalEntry(r, true)),
   ];
 }
@@ -243,7 +264,8 @@ export async function search(tx: HelmTx, q: string): Promise<ExtensionEntry[]> {
     LIMIT ${LIMIT}
   `;
 
-  return [...clients.map((r) => clientEntry(r, false)), ...personal.map((r) => personalEntry(r, false))];
+  const elevatedOk = await mayFillElevated(tx);
+  return [...clients.map((r) => clientEntry(r, false, elevatedOk)), ...personal.map((r) => personalEntry(r, false))];
 }
 
 const SUGGESTIONS = 8;
@@ -306,8 +328,9 @@ export async function suggestions(
     WHERE a.activity_entity_type = 'personal_credential'
   `;
 
+  const elevatedOk = await mayFillElevated(tx);
   const used = [
-    ...clients.map((r) => ({ entry: clientEntry(r, false), lastUsed: r.last_used, uses: r.uses })),
+    ...clients.map((r) => ({ entry: clientEntry(r, false, elevatedOk), lastUsed: r.last_used, uses: r.uses })),
     ...personal.map((r) => ({ entry: personalEntry(r, false), lastUsed: r.last_used, uses: 0 })),
   ];
 

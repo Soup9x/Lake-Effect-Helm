@@ -3,7 +3,13 @@ import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { readExtensionPolicy, writeExtensionPolicy } from '@/lib/extension/policy';
 
-const schema = z.object({ requireLock: z.boolean() });
+const schema = z
+  .object({
+    requireLock: z.boolean().optional(),
+    // 1400: lowest role rank allowed to fill Elevated passwords; null = nobody.
+    elevatedFillMinRank: z.union([z.literal(60), z.literal(80), z.literal(100), z.null()]).optional(),
+  })
+  .refine((v) => v.requireLock !== undefined || v.elevatedFillMinRank !== undefined, { message: 'nothing to change' });
 
 /**
  * GET /api/tenant/extension-policy — this MSP's browser extension rules (1300).

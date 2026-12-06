@@ -93,14 +93,17 @@ function icon(name: keyof typeof ICONS): SVGSVGElement {
 }
 
 let toastTimer: ReturnType<typeof setTimeout> | undefined;
+/** How long an error or notice stays before it clears itself. */
+const NOTICE_MS = 8000;
 
 function setStatus(message: string, tone: 'muted' | 'error' | 'ok' = 'muted'): void {
   clearTimeout(toastTimer);
   status.textContent = message;
   status.className = `toast ${tone}`;
   status.hidden = message === '';
-  // Errors stay until the next action; a confirmation goes on its own.
-  if (tone !== 'error' && message) toastTimer = setTimeout(() => { status.hidden = true; }, 2500);
+  // A confirmation goes quickly; an error stays long enough to read, then
+  // clears on its own too (0.10.1, Nolan asked).
+  if (message) toastTimer = setTimeout(() => { status.hidden = true; }, tone === 'error' ? NOTICE_MS : 2500);
 }
 
 function el(tag: string, attrs: Record<string, string>, ...children: (Node | string)[]): HTMLElement {
@@ -309,11 +312,19 @@ async function fill(entry: ExtensionEntry, row: HTMLElement): Promise<void> {
   const form = target.result;
   const values: FillValues = {};
   if (form.username && entry.username) values.username = entry.username;
-  if (form.password) {
-    if (!entry.passwordCopyable) {
-      setStatus(entry.hasPassword ? `${entry.name}'s password stays in Helm. Open it there.` : `${entry.name} has no password.`, 'error');
+  // A password the extension may not fill still leaves the username to fill;
+  // the popup then stays open to say why the password box is empty.
+  let held: string | null = null;
+  if (form.password && !entry.passwordCopyable) {
+    held = entry.hasPassword
+      ? `${entry.name}'s password stays in Helm. ${entry.passwordHeldReason ?? 'Open it there.'}`
+      : `${entry.name} has no password.`;
+    if (!values.username) {
+      setStatus(held, 'error');
       return;
     }
+  }
+  if (form.password && entry.passwordCopyable) {
     const result = await revealPassword(entry, row, 'autofill');
     if (!result) return;
     if (!result.ok) {
@@ -347,6 +358,10 @@ async function fill(entry: ExtensionEntry, row: HTMLElement): Promise<void> {
   } catch {}
   if (written === 0) {
     setStatus('The page changed before Helm could fill it. Try again.', 'error');
+    return;
+  }
+  if (held) {
+    setStatus(`Filled the username. ${held}`, 'error');
     return;
   }
   window.close();
@@ -414,7 +429,9 @@ function renderEntry(entry: ExtensionEntry): HTMLElement {
   actions.append(action('open',
     locked ? `${entry.name}'s password is copied from Helm itself; open it there` : `Open ${entry.name} in Helm`,
     async () => openInHelm(entry)));
-  if (locked) meta.append(el('div', { class: 'note' }, 'Password stays in Helm'));
+  if (locked) {
+    meta.append(el('div', { class: 'note', title: entry.passwordHeldReason ?? '' }, 'Password stays in Helm'));
+  }
   return row;
 }
 

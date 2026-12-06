@@ -28,6 +28,13 @@ export interface ExtensionEntry {
    * never give (1120). The popup offers "Open in Helm" instead.
    */
   passwordCopyable: boolean;
+  /**
+   * Why the extension may not copy or fill the password, in a sentence, when
+   * it has one and may not: the credential is marked Elevated or Critical, or
+   * needs the password re-entered in Helm. Null otherwise. Optional because a
+   * server older than extension 0.10.1 does not send it.
+   */
+  passwordHeldReason?: string | null;
   /** The reveal needs a justification of at least 10 characters. */
   requiresReason: boolean;
   /** Where the password is revealed from: the secret id, for a client credential. */
