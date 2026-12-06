@@ -103,7 +103,11 @@ body.popup {
 }
 .search input::placeholder { color: var(--bar-muted); }
 .search input:focus { outline: 2px solid var(--brand); outline-offset: 0; }
-#list { flex: 1; overflow-y: auto; padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+#list { flex: 1; min-height: 0; overflow-y: auto; padding: 10px 10px 14px; display: flex; flex-direction: column; gap: 10px; }
+/* The cards keep their full height and the list scrolls. A card is overflow:
+   hidden (for its rounded corners), which lets a flex item shrink to nothing,
+   so without this they were squashed to fit the popup and cut off. */
+#list > * { flex: none; }
 .loading { color: var(--muted); text-align: center; padding: 24px 0; margin: 0; }
 
 .card { background: var(--bg); border: 1px solid var(--border); border-radius: 10px; overflow: hidden; }

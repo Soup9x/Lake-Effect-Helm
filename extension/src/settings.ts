@@ -400,10 +400,31 @@ export function mountSettings(root: HTMLElement): { refresh: () => Promise<void>
     root.replaceChildren(...cards);
   }
 
-  chrome.storage.onChanged.addListener((changes, area) => {
-    if (area === 'local' && (changes.pairing || changes.server || changes.lock)) void refresh();
-    if (area === 'session' && (changes.unlocked || changes.pending)) void refresh();
-  });
+  // Draw again when something these cards show changes elsewhere: a pairing
+  // finishing in a tab, the lock turned on or off, a lock from another view.
+  // Not on every write: each call to Helm notes the time of use in
+  // `unlocked`, and drawing the account card calls Helm, so redrawing on that
+  // looped for as long as settings were open, and every dropdown was replaced
+  // (and closed) as soon as it opened.
+  const present = (change: chrome.storage.StorageChange | undefined) =>
+    change !== undefined && (change.oldValue === undefined) !== (change.newValue === undefined);
+  const lockChanged = (change: chrome.storage.StorageChange | undefined) => {
+    if (!change) return false;
+    // A wrong try only counts up `failures`: the card says so itself.
+    const before = change.oldValue as { method?: string } | undefined;
+    const after = change.newValue as { method?: string } | undefined;
+    return before?.method !== after?.method;
+  };
+  const onChanged = (changes: Record<string, chrome.storage.StorageChange>, area: string) => {
+    // Settings closed (the popup went back to the list): stop listening.
+    if (!root.isConnected) {
+      chrome.storage.onChanged.removeListener(onChanged);
+      return;
+    }
+    if (area === 'local' && (changes.pairing || changes.server || lockChanged(changes.lock))) void refresh();
+    if (area === 'session' && (present(changes.unlocked) || changes.pending)) void refresh();
+  };
+  chrome.storage.onChanged.addListener(onChanged);
 
   void refresh();
   return { refresh };
