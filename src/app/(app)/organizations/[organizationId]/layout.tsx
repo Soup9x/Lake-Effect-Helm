@@ -62,7 +62,7 @@ export default async function OrganizationLayout({
   if (!data) notFound();
 
   return (
-    <div className="flex min-h-0 flex-1 md:h-[calc(100vh-3.5rem)]">
+    <div className="flex min-h-0 flex-1">
       <Sidebar
         org={data.org}
         counts={data.nav.counts}
