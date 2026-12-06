@@ -2,7 +2,7 @@
  * The dashboard's widget catalogue.
  *
  * WIDGET_KEYS must match helm.dashboard_layout_valid(), last redefined in
- * db/sql/1230_dashboard_widgets_v3.sql. Two copies of one list is a cost paid
+ * db/sql/1360_sentinelone_threats.sql. Two copies of one list is a cost paid
  * deliberately: the database refuses an unknown key so a malformed layout is
  * never stored, and the interface needs the titles anyway. The test in
  * tests/integration/workspace.test.ts asserts the two lists agree, so adding a
@@ -23,6 +23,7 @@ export const WIDGET_KEYS = [
   'expiring_warranties',
   'notifications',
   'my_tasks',
+  'sentinelone_threats',
 ] as const;
 
 /** The most widgets a layout may hold; the same ceiling the database enforces. */
@@ -107,13 +108,20 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
     title: 'My tasks',
     description: 'Procedure steps assigned to you, most overdue first.',
   },
+  sentinelone_threats: {
+    key: 'sentinelone_threats',
+    title: 'SentinelOne threats',
+    description: 'Unresolved threats, infected and isolated machines, and unhealthy agents, client by client.',
+  },
 };
 
 /**
  * Widgets that span the whole row unless somebody narrows them. Tables with
  * five columns, and the quick-action panel, are unreadable in half the width.
  */
-export const DEFAULT_WIDE: readonly WidgetKey[] = ['expirations', 'quick_actions', 'device_attention'];
+export const DEFAULT_WIDE: readonly WidgetKey[] = [
+  'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats',
+];
 
 export interface DashboardLayout {
   widgets: WidgetKey[];

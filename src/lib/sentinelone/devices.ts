@@ -8,7 +8,7 @@
 import { createHash } from 'node:crypto';
 import type { DEVICE_TYPES } from '@/lib/assets/detail-fields';
 import { PLACEHOLDER_SERIAL, primaryIpFor, primaryMacFor } from '@/lib/ninja/devices';
-import type { SentinelOneAgent } from './client';
+import type { SentinelOneAgent, SentinelOneThreat } from './client';
 
 export type DeviceType = (typeof DEVICE_TYPES)[number];
 
@@ -208,4 +208,39 @@ export function mapProfile(agent: SentinelOneAgent): SentinelOneProfile {
 /** Agents SentinelOne no longer protects: not imported, and not counted as seen machines. */
 export function isRetired(agent: Pick<SentinelOneAgent, 'isDecommissioned' | 'isUninstalled'>): boolean {
   return agent.isDecommissioned === true || agent.isUninstalled === true;
+}
+
+/** A threat, flattened for helm.record_sentinelone_threats() (1360). */
+export interface ThreatRecord {
+  id: string;
+  siteId: string | null;
+  agentId: string | null;
+  computerName: string | null;
+  threatName: string | null;
+  classification: string | null;
+  confidenceLevel: string | null;
+  mitigationStatus: string | null;
+  incidentStatus: string | null;
+  analystVerdict: string | null;
+  filePath: string | null;
+  identifiedAt: string | null;
+}
+
+export function mapThreat(threat: SentinelOneThreat): ThreatRecord {
+  const info = threat.threatInfo ?? {};
+  const agent = threat.agentRealtimeInfo ?? {};
+  return {
+    id: String(threat.id),
+    siteId: text(agent.siteId, 100) ?? text(threat.agentDetectionInfo?.siteId, 100),
+    agentId: text(agent.agentId, 100),
+    computerName: text(agent.agentComputerName, 253),
+    threatName: text(info.threatName, 300),
+    classification: text(info.classification, 60),
+    confidenceLevel: text(info.confidenceLevel, 30)?.toLowerCase() ?? null,
+    mitigationStatus: text(info.mitigationStatus, 40)?.toLowerCase() ?? null,
+    incidentStatus: text(info.incidentStatus, 30)?.toLowerCase() ?? null,
+    analystVerdict: text(info.analystVerdict, 30)?.toLowerCase() ?? null,
+    filePath: text(info.filePath, 1000),
+    identifiedAt: s1Time(info.identifiedAt) ?? s1Time(info.createdAt),
+  };
 }

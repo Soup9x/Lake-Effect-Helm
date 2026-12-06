@@ -148,6 +148,33 @@ export const sentineloneSite = pgTable('sentinelone_site', {
 ]);
 
 /**
+ * SentinelOne's unresolved threats for mapped sites (1360): the current list,
+ * replaced each sync. The device is joined through external_identity when read.
+ */
+export const sentineloneThreat = pgTable('sentinelone_threat', {
+  tenantId: uuid('tenant_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  s1ThreatId: text('s1_threat_id').notNull(),
+  organizationId: uuid('organization_id').notNull(),
+  s1SiteId: text('s1_site_id').notNull(),
+  s1AgentId: text('s1_agent_id'),
+  computerName: text('computer_name'),
+  threatName: text('threat_name').notNull(),
+  classification: text('classification'),
+  confidenceLevel: text('confidence_level'),
+  mitigationStatus: text('mitigation_status'),
+  incidentStatus: text('incident_status'),
+  analystVerdict: text('analyst_verdict'),
+  filePath: text('file_path'),
+  identifiedAt: tstz('identified_at'),
+  seenAt: tstz('seen_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.s1ThreatId] }),
+  index('sentinelone_threat_org_idx').on(t.organizationId),
+  index('sentinelone_threat_agent_idx').on(t.connectionId, t.s1AgentId),
+]);
+
+/**
  * NinjaOne's locations and the site each became (1080). applied is what the
  * sync last wrote to the site, so a field somebody edited is left alone.
  */

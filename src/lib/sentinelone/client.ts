@@ -22,6 +22,8 @@
  *                                                count, so a person can say
  *                                                which client each is
  *   GET  /web/api/v2.1/agents?siteIds=…          the agents of the mapped sites
+ *   GET  /web/api/v2.1/threats?siteIds=…         their unresolved threats
+ *        &incidentStatuses=unresolved,in_progress (1360)
  *
  * Both lists page by cursor: `pagination.nextCursor` until it is null.
  *
@@ -151,6 +153,35 @@ export interface SentinelOneAgent {
   firewallEnabled?: boolean;
   encryptedApplications?: boolean;
   userActionsNeeded?: string[];
+  [key: string]: unknown;
+}
+
+/**
+ * A threat, as /threats returns it (v2.1): the detail is in threatInfo, the
+ * machine in agentRealtimeInfo. Field names are SentinelOne's published ones;
+ * not yet checked against a live console.
+ */
+export interface SentinelOneThreat {
+  id: string;
+  threatInfo?: {
+    threatName?: string;
+    classification?: string;
+    confidenceLevel?: string;
+    mitigationStatus?: string;
+    incidentStatus?: string;
+    analystVerdict?: string;
+    filePath?: string;
+    identifiedAt?: string;
+    createdAt?: string;
+    [key: string]: unknown;
+  };
+  agentRealtimeInfo?: {
+    agentId?: string;
+    agentComputerName?: string;
+    siteId?: string;
+    [key: string]: unknown;
+  };
+  agentDetectionInfo?: { siteId?: string; [key: string]: unknown };
   [key: string]: unknown;
 }
 
@@ -309,6 +340,22 @@ export async function listAgents(target: SentinelOneTarget, siteIds: readonly st
     const chunk = siteIds.slice(i, i + SITE_IDS_PER_REQUEST);
     all.push(...await listPaged<SentinelOneAgent>(target, '/agents', { siteIds: chunk.join(',') }, 'agents',
       (data) => data));
+  }
+  return all;
+}
+
+/**
+ * The unresolved threats (incident status unresolved or in progress) of these
+ * sites. None asked for, none fetched.
+ */
+export async function listThreats(target: SentinelOneTarget, siteIds: readonly string[]): Promise<SentinelOneThreat[]> {
+  const all: SentinelOneThreat[] = [];
+  for (let i = 0; i < siteIds.length; i += SITE_IDS_PER_REQUEST) {
+    const chunk = siteIds.slice(i, i + SITE_IDS_PER_REQUEST);
+    all.push(...await listPaged<SentinelOneThreat>(target, '/threats', {
+      siteIds: chunk.join(','),
+      incidentStatuses: 'unresolved,in_progress',
+    }, 'threats', (data) => data));
   }
   return all;
 }

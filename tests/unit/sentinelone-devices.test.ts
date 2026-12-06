@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, it } from 'vitest';
 import {
-  deviceTypeFor, isRetired, mapAgent, mapProfile, memoryGbFromMb, s1Time, serialFor, splitModel,
+  deviceTypeFor, isRetired, mapAgent, mapProfile, mapThreat, memoryGbFromMb, s1Time, serialFor, splitModel,
 } from '../../src/lib/sentinelone/devices';
 import {
   listAgents, listSites, normalizeConsoleUrl, tokenExpiresAt, useSentinelOneTransport, SentinelOneError,
@@ -200,5 +200,34 @@ describe('the client', () => {
 
     useSentinelOneTransport(async () => ({ status: 200, body: '{"data":"nope"}' }));
     await expect(listSites(target)).rejects.toBeInstanceOf(SentinelOneError);
+  });
+});
+
+describe('mapThreat (1360)', () => {
+  it('flattens threatInfo and agentRealtimeInfo, lower-casing the statuses', () => {
+    expect(mapThreat({
+      id: '7001',
+      threatInfo: {
+        threatName: ' evil.exe ', classification: 'Ransomware', confidenceLevel: 'MALICIOUS',
+        mitigationStatus: 'not_mitigated', incidentStatus: 'Unresolved', analystVerdict: 'undefined',
+        filePath: 'C:\\evil.exe', identifiedAt: '2026-12-05T11:00:00.123456Z',
+      },
+      agentRealtimeInfo: { agentId: '21', agentComputerName: 'PC-1', siteId: '17' },
+    })).toEqual({
+      id: '7001', siteId: '17', agentId: '21', computerName: 'PC-1', threatName: 'evil.exe',
+      classification: 'Ransomware', confidenceLevel: 'malicious', mitigationStatus: 'not_mitigated',
+      incidentStatus: 'unresolved', analystVerdict: 'undefined', filePath: 'C:\\evil.exe',
+      identifiedAt: '2026-12-05T11:00:00.123Z',
+    });
+  });
+
+  it('falls back to the detection site and createdAt, and tolerates a bare threat', () => {
+    const mapped = mapThreat({
+      id: '7002',
+      threatInfo: { createdAt: '2026-12-04T10:00:00Z' },
+      agentDetectionInfo: { siteId: '18' },
+    });
+    expect(mapped).toMatchObject({ siteId: '18', identifiedAt: '2026-12-04T10:00:00.000Z', threatName: null });
+    expect(mapThreat({ id: '7003' })).toMatchObject({ siteId: null, agentId: null, identifiedAt: null });
   });
 });

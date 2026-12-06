@@ -22,8 +22,9 @@ import {
 import { countMyOpenTasks, listMyTasks } from '@/lib/sops/queries';
 import { listInbox, unreadCount } from '@/lib/notifications/inbox';
 import {
-  listDevicesNeedingAttention, listExpiring, listIntegrationHealth,
+  getSentinelOneOverview, listDevicesNeedingAttention, listExpiring, listIntegrationHealth,
 } from '@/lib/workspace/dashboard-data';
+import { SentinelOneThreatsWidget } from '@/components/widgets/sentinelone-threats';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -217,6 +218,8 @@ export default async function DashboardPage() {
       ? (await listInbox(tx, 20)).filter((item) => !item.read).slice(0, 6)
       : [];
     const myTasks = wants('my_tasks') ? await listMyTasks(tx, { limit: 6 }) : [];
+    const sentinelOne = wants('sentinelone_threats') ? await getSentinelOneOverview(tx) : null;
+    const canConfigureRmm = session.permissions.includes('integration:rmm:manage');
 
     // Not conditional on a widget: the strip is fixed, so this runs on every
     // load. Two counts out of one index scan over this actor's own steps.
@@ -226,7 +229,7 @@ export default async function DashboardPage() {
       layout, counts: countRow, favorites, recent, upcoming, activity, health,
       usage: usage[0], quickClients, mappings, tasks,
       integrations, devices, domains, warranties, unread, inbox, myTasks,
-      teamDefault,
+      teamDefault, sentinelOne, canConfigureRmm,
     };
   });
 
@@ -234,7 +237,7 @@ export default async function DashboardPage() {
     layout, counts, favorites, recent, upcoming, activity, health,
     usage, quickClients, mappings, tasks,
     integrations, devices, domains, warranties, unread, inbox, myTasks,
-    teamDefault,
+    teamDefault, sentinelOne, canConfigureRmm,
   } = data;
   const expired = Number(counts?.expired ?? 0);
   const openTasks = tasks.open;
@@ -314,6 +317,10 @@ export default async function DashboardPage() {
         return <NotificationsWidget items={inbox} unread={unread} />;
       case 'my_tasks':
         return <MyTasksWidget tasks={myTasks} open={tasks.open} />;
+      case 'sentinelone_threats':
+        return sentinelOne
+          ? <SentinelOneThreatsWidget overview={sentinelOne} canConfigure={canConfigureRmm} />
+          : null;
     }
   }
 
