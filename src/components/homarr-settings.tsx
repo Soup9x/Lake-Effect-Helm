@@ -10,9 +10,9 @@
  * count them.
  */
 import { useState, type FormEvent } from 'react';
-import { Check, Copy, LayoutDashboard, Loader2, Plus, Trash2 } from 'lucide-react';
+import { Ban, Check, Copy, LayoutDashboard, Loader2, Plus, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { FieldHint, Input, Label, Select, Textarea } from './ui/field';
 import { Badge } from './ui/badge';
 import { Modal } from './ui/modal';
@@ -45,6 +45,7 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
 
   const set = <K extends keyof Draft>(key: K, value: Draft[K]) => setDraft((d) => ({ ...d, [key]: value }));
   const live = links.filter((l) => !l.revokedAt);
+  const revokedCount = links.length - live.length;
 
   function openNew() {
     setDraft(BLANK);
@@ -91,6 +92,46 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
     }
   }
 
+  async function forget(link: BoardLinkRow) {
+    if (!window.confirm(`Delete ${link.name} from this list? It is already revoked; the audit log keeps a record of it.`)) return;
+    setRowBusy(link.id);
+    try {
+      const result = await apiFetch<{ links: BoardLinkRow[] }>(
+        `/api/integrations/homarr/${link.id}?permanently=1`, { method: 'DELETE' });
+      if (!result.ok) {
+        setNotice({ ok: false, message: result.message });
+        return;
+      }
+      setLinks(result.value.links);
+      setNotice({ ok: true, message: `${link.name} deleted.` });
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
+  async function forgetAllRevoked() {
+    const revoked = links.filter((l) => l.revokedAt);
+    if (!window.confirm(`Delete ${revoked.length === 1 ? 'the revoked link' : `all ${revoked.length} revoked links`} from this list? The audit log keeps a record of them.`)) return;
+    setRowBusy('all');
+    try {
+      let latest: BoardLinkRow[] | null = null;
+      for (const link of revoked) {
+        const result = await apiFetch<{ links: BoardLinkRow[] }>(
+          `/api/integrations/homarr/${link.id}?permanently=1`, { method: 'DELETE' });
+        if (!result.ok) {
+          if (latest) setLinks(latest);
+          setNotice({ ok: false, message: `${link.name}: ${result.message}` });
+          return;
+        }
+        latest = result.value.links;
+      }
+      if (latest) setLinks(latest);
+      setNotice({ ok: true, message: revoked.length === 1 ? 'Revoked link deleted.' : `${revoked.length} revoked links deleted.` });
+    } finally {
+      setRowBusy(null);
+    }
+  }
+
   const url = made ? boardUrl(made.token, theme, transparent) : '';
 
   async function copy() {
@@ -100,13 +141,13 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
   }
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <LayoutDashboard className="size-4 text-ink-faint" aria-hidden /> Homarr
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <FoldCard
+      id="homarr"
+      title={<><LayoutDashboard className="size-4 text-ink-faint" aria-hidden /> Homarr</>}
+      badge={live.length > 0 ? <Badge tone="ok">{live.length} live</Badge> : null}
+      summary={links.length === 0 ? 'No board links' : `${live.length} live ${live.length === 1 ? 'link' : 'links'}${revokedCount ? ` · ${revokedCount} revoked` : ''}`}
+      contentClassName="space-y-4"
+    >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="max-w-3xl text-sm text-ink-muted">
             Shows a small Helm status page on a Homarr board: what has expired or is about to, how many clients and
@@ -158,14 +199,21 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
                 </TableCell>
                 {canManage && (
                   <TableCell>
-                    {!l.revokedAt && (
-                      <div className="flex justify-end">
-                        <Button variant="ghost" size="sm" onClick={() => revoke(l)} disabled={rowBusy === l.id}
-                          aria-label={`Revoke ${l.name}`}>
-                          {rowBusy === l.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
+                    <div className="flex justify-end">
+                      {!l.revokedAt ? (
+                        <Button variant="ghost" size="sm" onClick={() => revoke(l)} disabled={rowBusy !== null}
+                          aria-label={`Revoke ${l.name}`} title="Revoke">
+                          {rowBusy === l.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Ban className="size-4" aria-hidden />}
+                          Revoke
                         </Button>
-                      </div>
-                    )}
+                      ) : (
+                        <Button variant="ghost" size="sm" onClick={() => forget(l)} disabled={rowBusy !== null}
+                          aria-label={`Delete ${l.name}`} title="Delete">
+                          {rowBusy === l.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
+                          Delete
+                        </Button>
+                      )}
+                    </div>
                   </TableCell>
                 )}
               </TableRow>
@@ -174,10 +222,19 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
         </Table>
 
         {!canManage && <p className="text-xs text-ink-faint">Making board links requires tenant settings access.</p>}
-        {canManage && live.length > 0 && (
-          <p className="text-xs text-ink-faint">
-            A link is only shown when it is made. If you lose one, revoke it and make another.
-          </p>
+        {canManage && (live.length > 0 || revokedCount > 0) && (
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <p className="text-xs text-ink-faint">
+              {live.length > 0 && 'A link is only shown when it is made. If you lose one, revoke it and make another. '}
+              {revokedCount > 0 && 'A revoked link no longer works; delete it to clear it from this list.'}
+            </p>
+            {revokedCount > 1 && (
+              <Button variant="ghost" size="sm" onClick={forgetAllRevoked} disabled={rowBusy !== null}>
+                {rowBusy === 'all' ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <Trash2 className="size-4" aria-hidden />}
+                Delete all {revokedCount} revoked
+              </Button>
+            )}
+          </div>
         )}
 
         <Modal open={open} onOpenChange={setOpen} icon={LayoutDashboard} size="lg"
@@ -261,8 +318,7 @@ export function HomarrSettingsCard({ initial, canManage }: { initial: BoardLinkR
             </div>
           )}
         </Modal>
-      </CardContent>
-    </Card>
+    </FoldCard>
   );
 }
 

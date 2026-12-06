@@ -20,7 +20,8 @@ import { useCallback, useEffect, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
+import { RecentRunsTable } from './sync-runs-table';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { Badge, type BadgeTone } from './ui/badge';
 import { Pager, usePage } from './ui/pager';
@@ -53,10 +54,6 @@ function standingOf(org: SentinelOneSettings['sites'][number]): Exclude<OrgFilte
   if (org.organizationId && !org.organizationArchived) return 'importing';
   return org.organizationId || org.excludedAt ? 'excluded' : 'undecided';
 }
-
-const RUN_TONE: Record<string, BadgeTone> = {
-  success: 'ok', partial: 'warning', failed: 'danger', running: 'brand', queued: 'neutral', cancelled: 'neutral',
-};
 
 /** The mapping value that asks for a client named like the site. */
 const NEW_CLIENT = 'new';
@@ -241,14 +238,15 @@ export function SentinelOneSettingsCard({
   const orgPage = usePage(shownOrgs, ORG_PAGE_SIZE);
 
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ShieldAlert className="size-4 text-ink-faint" aria-hidden /> SentinelOne
-          {status && <Badge tone={status.tone}>{status.label}</Badge>}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-6">
+    <FoldCard
+      id="sentinelone"
+      title={<><ShieldAlert className="size-4 text-ink-faint" aria-hidden /> SentinelOne</>}
+      badge={status && <Badge tone={status.tone}>{status.label}</Badge>}
+      summary={connection
+        ? `${connection.deviceCount} ${connection.deviceCount === 1 ? 'agent' : 'agents'} linked${connection.lastSuccessAt ? ` · last synced ${formatDateTime(connection.lastSuccessAt)}` : ' · not synced yet'}`
+        : 'Not set up'}
+      contentClassName="space-y-6"
+    >
         <div className="max-w-3xl space-y-1 text-sm">
           <p className="text-ink-muted">
             Imports the machines SentinelOne protects as configurations of the client you choose for
@@ -471,46 +469,9 @@ export function SentinelOneSettingsCard({
           <SyncWaitingNotice worker={settings.worker} jobName="sentinelone.sync" runs={settings.runs} label="SentinelOne" />
         )}
 
-        {settings.runs.length > 0 && (
-          <section className="space-y-2">
-            <h3 className="text-sm font-medium text-ink">Recent runs</h3>
-            <Table>
-              <TableHeader>
-                <TableRow className="hover:bg-transparent">
-                  <TableHead>Started</TableHead>
-                  <TableHead>Result</TableHead>
-                  <TableHead className="text-right">Seen</TableHead>
-                  <TableHead className="text-right">New</TableHead>
-                  <TableHead className="text-right">Updated</TableHead>
-                  <TableHead className="text-right">Not imported</TableHead>
-                  <TableHead className="text-right">Failed</TableHead>
-                </TableRow>
-              </TableHeader>
-              <TableBody>
-                {settings.runs.map((run) => (
-                  <TableRow key={run.id}>
-                    <TableCell className="text-ink-muted">
-                      {run.startedAt ? formatDateTime(run.startedAt)
-                        : run.requestedAt ? `Asked ${formatDateTime(run.requestedAt)}` : '—'}
-                    </TableCell>
-                    <TableCell>
-                      <Badge tone={RUN_TONE[run.status] ?? 'neutral'}>{run.status === 'queued' ? 'waiting to start' : run.status}</Badge>
-                      {run.error && <span className="mt-1 block max-w-md text-xs text-ink-muted">{run.error}</span>}
-                    </TableCell>
-                    <TableCell className="text-right tabular-nums">{run.seen}</TableCell>
-                    <TableCell className="text-right tabular-nums">{run.created}</TableCell>
-                    <TableCell className="text-right tabular-nums">{run.updated}</TableCell>
-                    <TableCell className="text-right tabular-nums">{run.skipped}</TableCell>
-                    <TableCell className="text-right tabular-nums">{run.failed}</TableCell>
-                  </TableRow>
-                ))}
-              </TableBody>
-            </Table>
-          </section>
-        )}
+        <RecentRunsTable runs={settings.runs} />
 
         {connection && canManage && <RetireIntegrationSection provider="sentinelone" label="SentinelOne" />}
-      </CardContent>
-    </Card>
+    </FoldCard>
   );
 }

@@ -3,7 +3,7 @@ import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
 import { ENTRA_TENANT, GraphError, fetchToken, readOrganization } from '@/lib/m365/client';
-import { listM365Connections } from '@/lib/m365/queries';
+import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
 
 /**
  * Microsoft 365 connections, one per client (0990).
@@ -36,7 +36,10 @@ const schema = z.object({
   syncDomains: z.boolean(),
 });
 
-export const GET = tenantRoute(async ({ tx }) => ({ connections: await listM365Connections(tx) }));
+export const GET = tenantRoute(async ({ tx }) => ({
+  connections: await listM365Connections(tx),
+  runs: await listM365RecentRuns(tx),
+}));
 
 export const PUT = tenantRoute(
   async ({ tx, request, session }) => {

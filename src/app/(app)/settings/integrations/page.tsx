@@ -3,7 +3,8 @@ import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { AdminNav } from '@/components/admin-nav';
 import { Globe } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
+import { Badge } from '@/components/ui/badge';
+import { FoldAllButtons, FoldCard } from '@/components/fold-card';
 import { Button } from '@/components/ui/button';
 import { ExternalChecksForm } from '@/components/external-checks-form';
 import { UnifiSettingsCard } from '@/components/unifi-settings';
@@ -18,7 +19,7 @@ import { HomarrSettingsCard } from '@/components/homarr-settings';
 import { listBoardLinks, type BoardLinkRow } from '@/lib/homarr/board';
 import { listProxmoxConnections } from '@/lib/proxmox/queries';
 import { readNinjaSettings } from '@/lib/ninja/queries';
-import { listM365Connections } from '@/lib/m365/queries';
+import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
 import { readExternalCheckSetting } from '@/lib/external/settings';
 import { listOrganizationOptions, listUnifiMappings } from '@/lib/unifi/queries';
 import { readTenantSummary } from '@/lib/tenant/queries';
@@ -28,15 +29,18 @@ import { requestOrigin } from '@/lib/settings/origin';
  * Administration → Integrations: NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, UniFi, and whether
  * Helm checks domains and certificates itself.
  */
+/** The FoldCard ids on this page, in order, for Open all / Fold all. */
+const FOLD_IDS = ['ninjaone', 'action1', 'sentinelone', 'm365', 'proxmox', 'homarr', 'unifi', 'domain-checks'];
+
 export default async function IntegrationSettingsPage() {
   const identity = await getServerIdentity();
   const origin = await requestOrigin();
 
   const {
-    tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, proxmox, canManageNetwork, canManageRmm, canManageM365,
+    tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, canManageNetwork, canManageRmm, canManageM365,
     canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks,
   } = await withTenant(actorOf(identity), async (tx, session) => {
-    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone] = await Promise.all([
+    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone, m365Runs] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
       listUnifiMappings(tx),
       listOrganizationOptions(tx),
@@ -59,12 +63,13 @@ export default async function IntegrationSettingsPage() {
       listProxmoxConnections(tx),
       readAction1Settings(tx),
       readSentinelOneSettings(tx),
+      listM365RecentRuns(tx),
     ]);
     // Board links are tenant:write's to see as well as to make; the function
     // refuses anybody else, so it is only asked for an administrator.
     const homarrLinks: BoardLinkRow[] = session.permissions.includes('tenant:write') ? await listBoardLinks(tx) : [];
     return {
-      tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, proxmox, homarrLinks,
+      tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, homarrLinks,
       canManageNetwork: networkRows[0]?.permitted ?? false,
       canManageRmm: session.permissions.includes('integration:rmm:manage'),
       canManageM365: session.permissions.includes('integration:m365:manage'),
@@ -84,6 +89,9 @@ export default async function IntegrationSettingsPage() {
       <PageBody>
         <AdminNav />
 
+        {/* Every card below folds; these open or fold them all at once. */}
+        <FoldAllButtons ids={FOLD_IDS} />
+
         <NinjaSettingsCard
           initial={ninja}
           organizations={organizations}
@@ -100,18 +108,16 @@ export default async function IntegrationSettingsPage() {
           internalOrganizationId={internalOrganizationId}
         />
 
-        {/* The dashboard's SentinelOne widget links here when it is not set up (1360). */}
-        <div id="sentinelone" className="scroll-mt-20">
-          <SentinelOneSettingsCard
-            initial={sentinelone}
-            organizations={organizations}
-            canManage={canManageRmm}
-            canCreateClients={canCreateClients}
-            internalOrganizationId={internalOrganizationId}
-          />
-        </div>
+        {/* The dashboard's SentinelOne widget links to #sentinelone (1360); the card carries that id and opens for it. */}
+        <SentinelOneSettingsCard
+          initial={sentinelone}
+          organizations={organizations}
+          canManage={canManageRmm}
+          canCreateClients={canCreateClients}
+          internalOrganizationId={internalOrganizationId}
+        />
 
-        <M365SettingsCard initial={m365} organizations={organizations} canManage={canManageM365} />
+        <M365SettingsCard initial={m365} initialRuns={m365Runs} organizations={organizations} canManage={canManageM365} />
 
         <ProxmoxSettingsCard
           initial={proxmox}
@@ -132,13 +138,13 @@ export default async function IntegrationSettingsPage() {
           callbackBase={origin}
         />
 
-        <Card>
-          <CardHeader>
-            <CardTitle className="flex items-center gap-2">
-              <Globe className="size-4 text-ink-faint" aria-hidden /> Domain and certificate checking
-            </CardTitle>
-          </CardHeader>
-          <CardContent className="flex flex-wrap items-center justify-between gap-3 text-sm">
+        <FoldCard
+          id="domain-checks"
+          title={<><Globe className="size-4 text-ink-faint" aria-hidden /> Domain and certificate checking</>}
+          badge={externalChecks.domainsEnabled || externalChecks.certificatesEnabled
+            ? <Badge tone="ok">On</Badge> : <Badge tone="neutral">Off</Badge>}
+          contentClassName="flex flex-wrap items-center justify-between gap-3 text-sm"
+        >
             <div className="max-w-xl space-y-1">
               <p className="text-ink-muted">
                 Refresh what the registry says about a domain&rsquo;s expiry, and what a server is
@@ -172,8 +178,7 @@ export default async function IntegrationSettingsPage() {
             ) : (
               <p className="text-xs text-ink-faint">Requires tenant settings access.</p>
             )}
-          </CardContent>
-        </Card>
+        </FoldCard>
       </PageBody>
     </>
   );

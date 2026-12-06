@@ -8,7 +8,7 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Cloud, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { Badge, type BadgeTone } from './ui/badge';
 import { Modal } from './ui/modal';
@@ -17,6 +17,7 @@ import { formatDateTime } from '@/lib/ui/format';
 import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { GRAPH_PERMISSIONS, GROUP_PERMISSION } from '@/lib/m365/client';
 import type { M365Connection } from '@/lib/m365/queries';
+import { RecentRunsTable, type SyncRunRow } from './sync-runs-table';
 
 interface OrganizationOption {
   id: string;
@@ -80,14 +81,17 @@ const draftOf = (c: M365Connection): Draft => ({
 });
 
 export function M365SettingsCard({
-  initial, organizations, canManage,
+  initial, initialRuns, organizations, canManage,
 }: {
   initial: M365Connection[];
+  initialRuns: SyncRunRow[];
   organizations: OrganizationOption[];
   canManage: boolean;
 }) {
   const router = useRouter();
   const [connections, setConnections] = useState(initial);
+  const [runs, setRuns] = useState(initialRuns);
+  const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<M365Connection | null>(null);
   const [open, setOpen] = useState(false);
   const [draft, setDraft] = useState<Draft>(blank(initial));
@@ -157,13 +161,28 @@ export function M365SettingsCard({
     }
   }
 
+  /** Re-reads the connections and their runs, so a queued or finished run shows without reloading the page. */
+  async function refresh() {
+    setRefreshing(true);
+    try {
+      const result = await apiFetch<{ connections: M365Connection[]; runs: SyncRunRow[] }>('/api/integrations/m365');
+      if (result.ok) {
+        setConnections(result.value.connections);
+        setRuns(result.value.runs);
+      }
+    } finally {
+      setRefreshing(false);
+    }
+  }
+
   async function syncNow(c: M365Connection) {
     setRowBusy(c.id);
     try {
       const result = await apiFetch(`/api/integrations/m365/${c.id}/sync`, { method: 'POST' });
       setNotice(result.ok
-        ? { ok: true, message: `${c.organizationName}: queued. It starts within a minute; refresh to see it.` }
+        ? { ok: true, message: `${c.organizationName}: queued. It is listed under Recent runs and starts within a minute.` }
         : { ok: false, message: result.message });
+      if (result.ok) await refresh();
     } finally {
       setRowBusy(null);
     }
@@ -196,14 +215,20 @@ export function M365SettingsCard({
     </label>
   );
 
+  const lastSynced = connections.map((c) => c.lastSuccessAt).filter((v): v is string => !!v).sort().at(-1) ?? null;
+  const failing = connections.filter((c) => c.status === 'degraded' || c.status === 'error').length;
+  const foldSummary = connections.length === 0
+    ? 'Not set up'
+    : `${connections.length} ${connections.length === 1 ? 'client' : 'clients'} connected${lastSynced ? ` · last synced ${formatDateTime(lastSynced)}` : ' · not synced yet'}`;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Cloud className="size-4 text-ink-faint" aria-hidden /> Microsoft 365
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <FoldCard
+      id="m365"
+      title={<><Cloud className="size-4 text-ink-faint" aria-hidden /> Microsoft 365</>}
+      badge={failing > 0 ? <Badge tone="warning">{failing} failing</Badge> : connections.some((c) => c.status === 'active') ? <Badge tone="ok">Syncing</Badge> : null}
+      summary={foldSummary}
+      contentClassName="space-y-4"
+    >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="max-w-3xl text-sm text-ink-muted">
             Imports each connected client&rsquo;s licensed users as contacts, their paid subscriptions as
@@ -285,6 +310,22 @@ export function M365SettingsCard({
         </Table>
 
         {!canManage && <p className="text-xs text-ink-faint">Connecting clients requires Microsoft 365 integration access.</p>}
+
+        {connections.length > 0 && (
+          runs.length > 0 ? (
+            <div className="space-y-2">
+              <RecentRunsTable runs={runs} showClient />
+              <div className="flex justify-end">
+                <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing}>
+                  {refreshing ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+                  Refresh runs
+                </Button>
+              </div>
+            </div>
+          ) : (
+            <p className="text-sm text-ink-faint">No runs yet. The first one starts within a minute of connecting a client.</p>
+          )
+        )}
 
         <Modal open={open} onOpenChange={setOpen} icon={Cloud} size="lg"
           title={editing ? `Microsoft 365 for ${editing.organizationName}` : 'Connect a client’s Microsoft 365'}>
@@ -378,7 +419,6 @@ export function M365SettingsCard({
             </div>
           </form>
         </Modal>
-      </CardContent>
-    </Card>
+    </FoldCard>
   );
 }

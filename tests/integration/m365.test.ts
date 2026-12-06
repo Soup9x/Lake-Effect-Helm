@@ -29,6 +29,7 @@ import { POST as syncNow } from '../../src/app/api/integrations/m365/[connection
 import { m365SyncJob } from '../../src/workers/m365-sync';
 import { useGraphTransport } from '../../src/lib/m365/client';
 import type { M365Connection } from '../../src/lib/m365/queries';
+import type { SyncRunRow } from '../../src/components/sync-runs-table';
 import type { JobContext, JobLogger } from '../../src/workers/runtime';
 import { FakeGraph, type FakeGraphTenant } from '../support/fake-graph';
 
@@ -416,6 +417,11 @@ describe('the sync worker', () => {
     expect(row!.lastRun).toMatchObject({ status: 'partial' });
     expect(row!.lastRun!.error).toMatch(/User\.Read\.All/);
     expect(row).toMatchObject({ licences: 1, domains: 2, contacts: 0 });
+
+    // The card's Recent runs list: the same run, named for its client, with why it was partial.
+    const { runs } = await json<{ runs: SyncRunRow[] }>(await getM365(req('GET', '/x')));
+    expect(runs[0]).toMatchObject({ status: 'partial', clientName: 'Acme Manufacturing' });
+    expect(runs[0]!.error).toMatch(/User\.Read\.All/);
   });
 
   it('never follows a next page outside Graph with the token', async () => {
