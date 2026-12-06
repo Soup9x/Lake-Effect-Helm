@@ -411,7 +411,7 @@ export const radiusConfig = pgTable('radius_config', {
   port: integer('port').notNull().default(1812),
   timeoutMs: integer('timeout_ms').notNull().default(5000),
   retries: smallint('retries').notNull().default(2),
-  nasIdentifier: text('nas_identifier').notNull().default('lake-effect-helm'),
+  nasIdentifier: text('nas_identifier').notNull().default('havron-helm'),
 
   wrapProvider: text('wrap_provider').notNull(),
   kekId: text('kek_id').notNull(),

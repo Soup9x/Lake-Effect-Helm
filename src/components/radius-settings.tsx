@@ -31,7 +31,7 @@ const BLANK: RadiusSettings = {
   port: 1812,
   timeoutMs: 5000,
   retries: 2,
-  nasIdentifier: 'lake-effect-helm',
+  nasIdentifier: 'havron-helm',
   secretSet: false,
   lastTestAt: null,
   lastTestOk: null,

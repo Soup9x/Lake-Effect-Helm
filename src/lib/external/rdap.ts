@@ -31,7 +31,7 @@
 
 const HEADERS = {
   accept: 'application/rdap+json, application/json',
-  'user-agent': 'lake-effect-helm/1 (+domain-expiry)',
+  'user-agent': 'havron-helm/1 (+domain-expiry)',
 };
 
 export interface RdapExpiry {

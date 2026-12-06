@@ -288,7 +288,7 @@ export function OidcSettingsCard({ initial }: { initial: OidcSettings | null }) 
                 id="oidc-client-id"
                 value={form.clientId}
                 onChange={(e) => set('clientId', e.target.value)}
-                placeholder="lake-effect-helm"
+                placeholder="havron-helm"
                 required
                 maxLength={255}
               />

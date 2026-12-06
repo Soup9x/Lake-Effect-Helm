@@ -10,6 +10,8 @@ import { createHash, randomBytes } from 'node:crypto';
 import { describe, expect, it } from 'vitest';
 import { PdfDocument, encodePdfText, textWidth } from '../../src/lib/exports/pdf';
 import {
+  BUNDLE_SCHEMA,
+  LEGACY_BUNDLE_SCHEMA,
   generatePassphrase,
   isEncryptedBundle,
   packBundle,
@@ -122,6 +124,30 @@ describe('bundle format', () => {
 
     const unpacked = unpackBundle(packed.bytes);
     expect(unpacked.entries.map((e) => e.name)).toEqual(['export.json', 'export.pdf']);
+    expect(unpacked.entries[0]?.bytes.toString()).toBe('{"a":1}');
+  });
+
+  it('labels new bundles with the Havron schema and still opens pre-rename ones', () => {
+    expect(unpackBundle(packBundle(entries, false).bytes).manifest.schema).toBe(BUNDLE_SCHEMA);
+
+    // A bundle exactly as Helm wrote it before the rename.
+    const body = Buffer.from('{"a":1}');
+    const manifest = Buffer.from(JSON.stringify({
+      schema: LEGACY_BUNDLE_SCHEMA,
+      createdAt: '2026-11-01T00:00:00.000Z',
+      encrypted: false,
+      entries: [{
+        name: 'export.json',
+        contentType: 'application/json',
+        bytes: body.length,
+        sha256: createHash('sha256').update(body).digest('hex'),
+      }],
+    }), 'utf8');
+    const u32 = (n: number) => { const b = Buffer.alloc(4); b.writeUInt32BE(n); return b; };
+    const legacy = Buffer.concat([Buffer.from('HELMBNDL', 'latin1'), Buffer.from([1]), u32(manifest.length), manifest, u32(body.length), body]);
+
+    const unpacked = unpackBundle(legacy);
+    expect(unpacked.manifest.schema).toBe(LEGACY_BUNDLE_SCHEMA);
     expect(unpacked.entries[0]?.bytes.toString()).toBe('{"a":1}');
   });
 

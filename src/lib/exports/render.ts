@@ -43,7 +43,7 @@ const KIND_TITLES: Record<string, string> = {
 export function renderJson(data: CollectedExport, options: RenderOptions): Buffer {
   const document = {
     helm: {
-      schema: 'lake-effect-helm/export/v1',
+      schema: 'havron-helm/export/v1',
       kind: options.kind,
       generatedAt: data.attestation.generatedAt,
       includesSecrets: options.includeSecrets,

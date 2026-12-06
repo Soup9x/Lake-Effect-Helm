@@ -862,9 +862,9 @@ describe('the address people sign in at', () => {
     await configure();
     asAdmin();
     const { clientSecret: _omit, ...rest } = CONNECTION;
-    let response = await putNinja(req('PUT', '/api/integrations/ninja', { ...rest, portalUrl: 'https://lakeeffect.rmmservices.net/' }));
+    let response = await putNinja(req('PUT', '/api/integrations/ninja', { ...rest, portalUrl: 'https://havron.rmmservices.net/' }));
     expect(response.status).toBe(200);
-    expect((await json<NinjaSettings>(response)).connection?.portalUrl).toBe('https://lakeeffect.rmmservices.net');
+    expect((await json<NinjaSettings>(response)).connection?.portalUrl).toBe('https://havron.rmmservices.net');
 
     asAdmin();
     response = await putNinja(req('PUT', '/api/integrations/ninja', { ...rest, portalUrl: 'http://evil.example/x' }));
@@ -878,7 +878,7 @@ describe('the address people sign in at', () => {
     // Absent leaves it alone; null clears it.
     asAdmin();
     response = await putNinja(req('PUT', '/api/integrations/ninja', rest));
-    expect((await json<NinjaSettings>(response)).connection?.portalUrl).toBe('https://lakeeffect.rmmservices.net');
+    expect((await json<NinjaSettings>(response)).connection?.portalUrl).toBe('https://havron.rmmservices.net');
     asAdmin();
     response = await putNinja(req('PUT', '/api/integrations/ninja', { ...rest, portalUrl: null }));
     expect((await json<NinjaSettings>(response)).connection?.portalUrl).toBeNull();
@@ -888,7 +888,7 @@ describe('the address people sign in at', () => {
     await configure();
     await expect(withTenant(
       { tenantId: IDS.tenant1, actorId: IDS.tech1, actorType: 'user' },
-      async (tx) => tx`SELECT helm.set_ninja_portal_url('https://lakeeffect.rmmservices.net')`,
+      async (tx) => tx`SELECT helm.set_ninja_portal_url('https://havron.rmmservices.net')`,
     )).rejects.toThrow(/requires integration:rmm:manage/);
   });
 });

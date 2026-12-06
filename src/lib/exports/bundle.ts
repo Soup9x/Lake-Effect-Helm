@@ -41,8 +41,16 @@ export interface BundleEntry {
   readonly bytes: Buffer;
 }
 
+/** What bundles made today say they are. */
+export const BUNDLE_SCHEMA = 'havron-helm/bundle/v1';
+/**
+ * What bundles made before the Havron rename say. Byte-for-byte the same
+ * format: only the name changed, and unpackBundle opens both.
+ */
+export const LEGACY_BUNDLE_SCHEMA = 'lake-effect-helm/bundle/v1';
+
 export interface BundleManifest {
-  readonly schema: 'lake-effect-helm/bundle/v1';
+  readonly schema: typeof BUNDLE_SCHEMA | typeof LEGACY_BUNDLE_SCHEMA;
   readonly createdAt: string;
   readonly encrypted: boolean;
   readonly entries: { name: string; contentType: string; bytes: number; sha256: string }[];
@@ -68,7 +76,7 @@ export interface PackedBundle {
  */
 export function packBundle(entries: readonly BundleEntry[], encrypt: boolean): PackedBundle {
   const manifest: BundleManifest = {
-    schema: 'lake-effect-helm/bundle/v1',
+    schema: BUNDLE_SCHEMA,
     createdAt: new Date().toISOString(),
     encrypted: encrypt,
     entries: entries.map((entry) => ({

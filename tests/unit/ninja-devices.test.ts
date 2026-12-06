@@ -143,9 +143,9 @@ describe('mapLocation', () => {
 
 describe('links into NinjaOne', () => {
   it('goes to the address people sign in at, and only for a numeric id', () => {
-    const portal = ninjaPortal({ baseUrl: 'https://us2.ninjarmm.com', portalUrl: 'https://lakeeffect.rmmservices.net' });
-    expect(ninjaDeviceUrl(portal, '501')).toBe('https://lakeeffect.rmmservices.net/#/deviceDashboard/501/overview');
-    expect(ninjaOrganizationUrl(portal, '11')).toBe('https://lakeeffect.rmmservices.net/#/customerDashboard/11/overview');
+    const portal = ninjaPortal({ baseUrl: 'https://us2.ninjarmm.com', portalUrl: 'https://havron.rmmservices.net' });
+    expect(ninjaDeviceUrl(portal, '501')).toBe('https://havron.rmmservices.net/#/deviceDashboard/501/overview');
+    expect(ninjaOrganizationUrl(portal, '11')).toBe('https://havron.rmmservices.net/#/customerDashboard/11/overview');
     expect(ninjaPortal({ baseUrl: 'https://us2.ninjarmm.com', portalUrl: null })).toBe('https://us2.ninjarmm.com');
     expect(ninjaDeviceUrl(portal, '../x')).toBeNull();
   });
