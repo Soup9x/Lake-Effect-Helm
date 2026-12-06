@@ -4,6 +4,7 @@
  * Read under RLS: tenant-wide roles see every client's connection.
  */
 import type { HelmTx as Tx } from '@/lib/db/client';
+import type { SyncRunRow } from '@/components/sync-runs-table';
 
 export interface M365Connection {
   id: string;
@@ -103,5 +104,42 @@ export async function listM365Connections(tx: Tx): Promise<M365Connection[]> {
       failed: r.run_failed ?? 0,
       error: r.run_error,
     } : null,
+  }));
+}
+
+/**
+ * The last runs across every client's connection, newest first, for the
+ * card's Recent runs list. Same shape as the other integrations' runs, with
+ * the client named because Microsoft 365 has one connection per client.
+ */
+export async function listM365RecentRuns(tx: Tx, limit = 15): Promise<SyncRunRow[]> {
+  const rows = await tx<{
+    id: string; status: string; requested_at: Date | null; started_at: Date | null;
+    records_seen: number; records_created: number; records_updated: number;
+    records_skipped: number; records_failed: number; error_summary: string | null;
+    organization_name: string;
+  }[]>`
+    SELECT s.id, s.status::text AS status, s.requested_at, s.started_at,
+           s.records_seen, s.records_created, s.records_updated, s.records_skipped, s.records_failed,
+           s.error_summary, o.name AS organization_name
+    FROM integration_sync_run s
+    JOIN integration_connection c ON c.id = s.connection_id
+    JOIN organization o ON o.id = c.organization_id
+    WHERE c.provider = 'microsoft_graph'
+    ORDER BY coalesce(s.started_at, s.requested_at) DESC NULLS LAST
+    LIMIT ${limit}
+  `;
+  return rows.map((r) => ({
+    id: r.id,
+    status: r.status,
+    requestedAt: iso(r.requested_at),
+    startedAt: iso(r.started_at),
+    seen: r.records_seen,
+    created: r.records_created,
+    updated: r.records_updated,
+    skipped: r.records_skipped,
+    failed: r.records_failed,
+    error: r.error_summary,
+    clientName: r.organization_name,
   }));
 }

@@ -13,7 +13,7 @@ import {
   Wifi,
 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { Badge, type BadgeTone } from './ui/badge';
 import { formatDateTime } from '@/lib/ui/format';
@@ -404,15 +404,21 @@ export function UnifiSettingsCard({
     }
   }
 
+  const unifiFailing = mappings.filter((m) => m.isActive && m.lastPollOk === false).length;
+  const unifiLastPoll = mappings.map((m) => m.lastPollAt).filter((v): v is string => !!v).sort().at(-1) ?? null;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <Wifi className="size-4 text-ink-faint" aria-hidden /> UniFi Network controllers
-          {mappings.length > 0 && <Badge tone="neutral">{mappings.length}</Badge>}
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <FoldCard
+      id="unifi"
+      title={<><Wifi className="size-4 text-ink-faint" aria-hidden /> UniFi Network controllers</>}
+      badge={unifiFailing > 0
+        ? <Badge tone="warning">{unifiFailing} failing</Badge>
+        : mappings.length > 0 ? <Badge tone="neutral">{mappings.length}</Badge> : null}
+      summary={mappings.length === 0
+        ? 'Not set up'
+        : `${mappings.length} ${mappings.length === 1 ? 'controller' : 'controllers'}${unifiLastPoll ? ` · last polled ${formatDateTime(unifiLastPoll)}` : ' · not polled yet'}`}
+      contentClassName="space-y-4"
+    >
         <p className="max-w-3xl text-sm text-ink-muted">
           Poll a client&rsquo;s UniFi Network controller and keep their switches, access points
           and connected devices documented without anybody typing them in. Helm reads; it never
@@ -689,8 +695,7 @@ export function UnifiSettingsCard({
         {feedback && (
           <p className={`text-sm ${feedback.ok ? 'text-ok' : 'text-danger'}`}>{feedback.message}</p>
         )}
-      </CardContent>
-    </Card>
+    </FoldCard>
   );
 }
 

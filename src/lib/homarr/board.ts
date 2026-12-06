@@ -113,6 +113,11 @@ export async function revokeBoardLink(tx: HelmTx, id: string): Promise<void> {
   await tx`SELECT helm.revoke_homarr_board_link(${id}::uuid)`;
 }
 
+/** Removes a revoked link for good (1380). A live one is refused: revoke it first. */
+export async function deleteBoardLink(tx: HelmTx, id: string): Promise<void> {
+  await tx`SELECT helm.delete_homarr_board_link(${id}::uuid)`;
+}
+
 // ---------------------------------------------------------------------------
 // The page's data.
 // ---------------------------------------------------------------------------

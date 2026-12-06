@@ -13,7 +13,7 @@ import { useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Plus, RefreshCw, ServerCog, ShieldCheck, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { Badge, type BadgeTone } from './ui/badge';
 import { Modal } from './ui/modal';
@@ -206,14 +206,20 @@ export function ProxmoxSettingsCard({
 
   const pinned = normalise(draft.tlsSha256);
 
+  const lastSynced = connections.map((c) => c.lastSuccessAt).filter((v): v is string => !!v).sort().at(-1) ?? null;
+  const failing = connections.filter((c) => c.status === 'degraded' || c.status === 'error').length;
+  const foldSummary = connections.length === 0
+    ? 'Not set up'
+    : `${connections.length} ${connections.length === 1 ? 'cluster' : 'clusters'} connected${lastSynced ? ` · last synced ${formatDateTime(lastSynced)}` : ' · not synced yet'}`;
+
   return (
-    <Card>
-      <CardHeader>
-        <CardTitle className="flex items-center gap-2">
-          <ServerCog className="size-4 text-ink-faint" aria-hidden /> Proxmox
-        </CardTitle>
-      </CardHeader>
-      <CardContent className="space-y-4">
+    <FoldCard
+      id="proxmox"
+      title={<><ServerCog className="size-4 text-ink-faint" aria-hidden /> Proxmox</>}
+      badge={failing > 0 ? <Badge tone="warning">{failing} failing</Badge> : connections.some((c) => c.status === 'active') ? <Badge tone="ok">Syncing</Badge> : null}
+      summary={foldSummary}
+      contentClassName="space-y-4"
+    >
         <div className="flex flex-wrap items-start justify-between gap-3">
           <p className="max-w-3xl text-sm text-ink-muted">
             Imports each Proxmox host as a hypervisor and every VM and container as a virtual machine of the
@@ -426,7 +432,6 @@ export function ProxmoxSettingsCard({
             </div>
           </form>
         </Modal>
-      </CardContent>
-    </Card>
+    </FoldCard>
   );
 }

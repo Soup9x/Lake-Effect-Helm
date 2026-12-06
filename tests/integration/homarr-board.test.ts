@@ -92,6 +92,34 @@ describe('managing links', () => {
     expect(JSON.stringify(body)).not.toContain(token.split('.')[1]);
   });
 
+  it('deletes a revoked link for good, and refuses to delete a live one', async () => {
+    const { id } = await make({ name: 'Old board', allowedOrigins: ['https://homarr.example.com'], showDetails: false });
+    const del = (permanently: boolean) => revokeRoute(
+      req('DELETE', `/api/integrations/homarr/${id}${permanently ? '?permanently=1' : ''}`),
+      { params: Promise.resolve({ linkId: id }) },
+    );
+
+    currentUser = TECH;
+    expect((await del(true)).status).toBe(403);
+
+    currentUser = ADMIN;
+    // Live: deleting would turn a board off without a revoke, so it is refused.
+    expect((await del(true)).status).toBeGreaterThanOrEqual(400);
+    expect((await del(false)).status).toBe(200);
+    const { status, body } = await read(await del(true));
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.links.some((l: any) => l.id === id)).toBe(false);
+
+    const sql = superuserSql();
+    try {
+      const [audit] = await sql<{ n: number }[]>`
+        SELECT count(*)::int AS n FROM audit_log WHERE action = 'homarr_board.deleted' AND entity_id = ${id}::uuid`;
+      expect(audit!.n).toBe(1);
+    } finally {
+      await sql.end({ timeout: 5 });
+    }
+  });
+
   it('refuses something that is not a web address', async () => {
     currentUser = ADMIN;
     for (const bad of ['*', 'javascript:alert(1)', "https://a.example.com; script-src 'unsafe-inline'", 'ftp://x.example.com']) {
