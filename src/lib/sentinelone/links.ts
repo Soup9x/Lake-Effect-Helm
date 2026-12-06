@@ -16,3 +16,11 @@ export function sentinelOneConsoleUrl(baseUrl: string): string {
 export function sentinelOneAgentUrl(baseUrl: string, agentId: string | null | undefined): string | null {
   return agentId && ID.test(agentId) ? `${baseUrl}/sentinels/devices/${encodeURIComponent(agentId)}/overview` : null;
 }
+
+/**
+ * A threat's page. Also a guess (Incidents → Threats → a threat's Overview),
+ * unchecked against a live console; a wrong path still lands in the console.
+ */
+export function sentinelOneThreatUrl(baseUrl: string, threatId: string | null | undefined): string | null {
+  return threatId && ID.test(threatId) ? `${baseUrl}/incidents/threats/${encodeURIComponent(threatId)}/overview` : null;
+}

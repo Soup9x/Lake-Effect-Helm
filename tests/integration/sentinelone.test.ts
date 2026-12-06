@@ -11,6 +11,9 @@
  *                 field somebody edited exactly as they left it.
  *   ADOPTION      a machine already documented is linked, not doubled.
  *   SYNC NOW      leaves a queued run that the worker takes over.
+ *   THREATS       unresolved threats of mapped sites are kept (1360) and the
+ *                 dashboard overview reads them under RLS; a refused threats
+ *                 call makes the run partial and keeps the last list.
  */
 import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -27,6 +30,7 @@ import { sentinelOneSyncJob } from '../../src/workers/sentinelone-sync';
 import { useSentinelOneTransport, type SentinelOneRequest } from '../../src/lib/sentinelone/client';
 import type { SentinelOneSettings } from '../../src/lib/sentinelone/queries';
 import type { JobContext, JobLogger } from '../../src/workers/runtime';
+import { getSentinelOneOverview } from '../../src/lib/workspace/dashboard-data';
 
 let h: Harness;
 let currentUser: SessionUser | null = null;
@@ -50,8 +54,10 @@ const GLOBEX_SITE = '1700000000000000002';
 /** A stub console: what it lists, and every request it was sent. */
 const s1 = {
   mode: 'ok' as 'ok' | 'bad-token',
+  threatsRefused: false,
   sites: [] as Record<string, unknown>[],
   agents: [] as Record<string, unknown>[],
+  threats: [] as Record<string, unknown>[],
   requests: [] as { url: string; request: SentinelOneRequest }[],
 };
 
@@ -77,6 +83,13 @@ function stubTransport(url: string, request: SentinelOneRequest) {
   if (u.pathname === '/web/api/v2.1/agents') {
     const ids = (u.searchParams.get('siteIds') ?? '').split(',');
     const p = page(s1.agents.filter((a) => ids.includes(String(a.siteId))));
+    return { status: 200, body: JSON.stringify({ data: p.slice, pagination: p.pagination }) };
+  }
+  if (u.pathname === '/web/api/v2.1/threats') {
+    if (s1.threatsRefused) return { status: 403, body: '{}' };
+    expect(u.searchParams.get('incidentStatuses')).toBe('unresolved,in_progress');
+    const ids = (u.searchParams.get('siteIds') ?? '').split(',');
+    const p = page(s1.threats.filter((t) => ids.includes(String((t.agentRealtimeInfo as { siteId?: string })?.siteId))));
     return { status: 200, body: JSON.stringify({ data: p.slice, pagination: p.pagination }) };
   }
   return { status: 404, body: '{}' };
@@ -134,6 +147,15 @@ const LAPTOP = {
   activeThreats: 2,
   networkStatus: 'disconnected',
 };
+const threat = (id: string, agent: { id: string; siteId: string; computerName: string }, extra: Record<string, unknown> = {}) => ({
+  id,
+  threatInfo: {
+    threatName: `threat-${id}.exe`, classification: 'Ransomware', confidenceLevel: 'malicious',
+    mitigationStatus: 'not_mitigated', incidentStatus: 'unresolved', analystVerdict: 'undefined',
+    filePath: `C:\\Users\\bob\\threat-${id}.exe`, identifiedAt: '2026-12-05T11:00:00.000Z', ...extra,
+  },
+  agentRealtimeInfo: { agentId: agent.id, agentComputerName: agent.computerName, siteId: agent.siteId },
+});
 const OLD = { id: '2100000000000000012', siteId: ACME_SITE, computerName: 'ACME-OLD', isDecommissioned: true };
 const GLOBEX_PC = { id: '2100000000000000020', siteId: GLOBEX_SITE, computerName: 'GLOBEX-PC-01' };
 
@@ -216,8 +238,10 @@ beforeAll(async () => {
 afterEach(async () => {
   currentUser = null;
   s1.mode = 'ok';
+  s1.threatsRefused = false;
   s1.sites = [];
   s1.agents = [];
+  s1.threats = [];
   s1.requests.length = 0;
   await su(async (sql) => {
     await sql`DELETE FROM asset_node WHERE id IN (
@@ -465,5 +489,95 @@ describe('the sync worker', () => {
     const settings = await json<SentinelOneSettings>(await getS1(req('GET', '/api/integrations/sentinelone')));
     expect(settings.runs[0]).toMatchObject({ status: 'failed' });
     expect(settings.connection?.lastError).toMatch(/refused the API token/);
+  });
+});
+
+describe('threats (1360)', () => {
+  const asAdminTx = { tenantId: IDS.tenant1, actorId: IDS.admin1, actorType: 'user' as const };
+
+  it('keeps the unresolved threats of mapped sites and the overview counts them per client', async () => {
+    s1.sites = SITES;
+    s1.agents = [SERVER, LAPTOP, GLOBEX_PC];
+    s1.threats = [
+      threat('7001', LAPTOP as never),
+      threat('7002', LAPTOP as never, { mitigationStatus: 'mitigated', confidenceLevel: 'suspicious' }),
+      threat('7003', GLOBEX_PC as never),
+    ];
+    await configure();
+    await mapSite(ACME_SITE, IDS.orgAcme);
+    await mapSite(GLOBEX_SITE, null);
+    await runSync();
+
+    const threatCalls = s1.requests.filter((r) => new URL(r.url).pathname.endsWith('/threats'));
+    expect(threatCalls.every((r) => new URL(r.url).searchParams.get('siteIds') === ACME_SITE)).toBe(true);
+
+    const overview = await withTenant(asAdminTx, (tx) => getSentinelOneOverview(tx));
+    expect(overview.connection).toMatchObject({ baseUrl: BASE, mappedSites: 1 });
+    expect(overview.totals).toMatchObject({ agents: 2, threats: 2, infected: 1, isolated: 1 });
+    expect(overview.clients).toHaveLength(1);
+    expect(overview.clients[0]).toMatchObject({ organizationId: IDS.orgAcme, threats: 2, infected: 1 });
+    // Not mitigated first, and each linked to the documented laptop.
+    expect(overview.threats.map((t) => t.id)).toEqual(['7001', '7002']);
+    const laptop = (await devices()).find((d) => d.name === 'ACME-LT-04')!;
+    expect(overview.threats[0]).toMatchObject({
+      name: 'threat-7001.exe', classification: 'Ransomware', mitigationStatus: 'not_mitigated',
+      nodeId: laptop.id, computerName: 'ACME-LT-04', consoleUrl: BASE,
+    });
+    expect(overview.devices.map((d) => d.name)).toEqual(['ACME-LT-04']);
+    expect(overview.devices[0]!.issues).toEqual(expect.arrayContaining(['2 active threats', 'Isolated']));
+
+    // Resolved in the console: gone on the next run.
+    s1.threats = [threat('7002', LAPTOP as never, { mitigationStatus: 'mitigated' })];
+    await makeDue();
+    await runSync();
+    const after = await withTenant(asAdminTx, (tx) => getSentinelOneOverview(tx));
+    expect(after.threats.map((t) => t.id)).toEqual(['7002']);
+  });
+
+  it('shows a client-side user their own threats and no connection', async () => {
+    s1.sites = SITES;
+    s1.agents = [LAPTOP];
+    s1.threats = [threat('7101', LAPTOP as never)];
+    await configure();
+    await mapSite(ACME_SITE, IDS.orgAcme);
+    await runSync();
+
+    const acme = await withTenant(
+      { tenantId: IDS.tenant1, actorId: IDS.acmeViewer, actorType: 'user' },
+      (tx) => getSentinelOneOverview(tx),
+    );
+    expect(acme.connection).toBeNull();
+    expect(acme.threats.map((t) => t.id)).toEqual(['7101']);
+
+    const rival = await withTenant(
+      { tenantId: IDS.tenant2, actorId: IDS.admin2, actorType: 'user' },
+      (tx) => getSentinelOneOverview(tx),
+    );
+    expect(rival).toMatchObject({ connection: null, threats: [], clients: [] });
+  });
+
+  it('marks the run partial and keeps the last list when threats are refused', async () => {
+    s1.sites = SITES;
+    s1.agents = [LAPTOP];
+    s1.threats = [threat('7201', LAPTOP as never)];
+    await configure();
+    await mapSite(ACME_SITE, IDS.orgAcme);
+    await runSync();
+
+    s1.threatsRefused = true;
+    await makeDue();
+    await runSync();
+
+    asAdmin();
+    const settings = await json<SentinelOneSettings>(await getS1(req('GET', '/api/integrations/sentinelone')));
+    expect(settings.runs[0]).toMatchObject({ status: 'partial' });
+    expect(settings.runs[0]!.error).toMatch(/Threats could not be read/);
+    const overview = await withTenant(asAdminTx, (tx) => getSentinelOneOverview(tx));
+    expect(overview.threats.map((t) => t.id)).toEqual(['7201']);
+  });
+
+  it('shows nothing synced when SentinelOne is not set up', async () => {
+    const overview = await withTenant(asAdminTx, (tx) => getSentinelOneOverview(tx));
+    expect(overview).toMatchObject({ connection: null, totals: { agents: 0, threats: 0 }, clients: [] });
   });
 });

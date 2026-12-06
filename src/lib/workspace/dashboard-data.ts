@@ -323,3 +323,259 @@ export async function listExpiring(
     })),
   };
 }
+
+// ---------------------------------------------------------------------------
+// SentinelOne threat overview (1360)
+// ---------------------------------------------------------------------------
+
+export interface SentinelOneTotals {
+  agents: number;
+  /** Unresolved threats Helm holds (1360's list). */
+  threats: number;
+  /** Agents SentinelOne calls infected, or with active threats. */
+  infected: number;
+  /** Network-isolated by SentinelOne (networkStatus disconnected). */
+  isolated: number;
+  /** Not active for 7+ days. */
+  offline: number;
+  /** Agent disabled or in an error state, pending uninstall, needs a reboot or a user action. */
+  unhealthy: number;
+}
+
+export interface SentinelOneClientRow extends SentinelOneTotals {
+  organizationId: string;
+  organizationName: string;
+}
+
+export interface SentinelOneThreatRow {
+  id: string;
+  name: string;
+  classification: string | null;
+  confidenceLevel: string | null;
+  mitigationStatus: string | null;
+  incidentStatus: string | null;
+  identifiedAt: string | null;
+  computerName: string | null;
+  /** The documented device, when the agent is one. */
+  nodeId: string | null;
+  organizationId: string;
+  organizationName: string;
+  /** For "Open in SentinelOne"; null when the connection isn't visible. */
+  consoleUrl: string | null;
+}
+
+export interface SentinelOneDeviceRow {
+  nodeId: string;
+  name: string;
+  organizationId: string;
+  organizationName: string;
+  issues: string[];
+  agentId: string | null;
+}
+
+export interface SentinelOneOverview {
+  /** The connection, when this person may see it (tenant-wide roles only). */
+  connection: {
+    baseUrl: string;
+    syncEnabled: boolean;
+    lastSuccessAt: string | null;
+    mappedSites: number;
+  } | null;
+  totals: SentinelOneTotals;
+  clients: SentinelOneClientRow[];
+  threats: SentinelOneThreatRow[];
+  threatTotal: number;
+  devices: SentinelOneDeviceRow[];
+  deviceTotal: number;
+}
+
+const ZERO: SentinelOneTotals = { agents: 0, threats: 0, infected: 0, isolated: 0, offline: 0, unhealthy: 0 };
+
+/**
+ * Everything the SentinelOne widget shows, under the caller's RLS: a client-side
+ * user gets their own organisation's agents and threats, and no connection.
+ *
+ * The agent rules read 1340's profile. "Offline" is seven days without
+ * checking in rather than "not connected right now", which every laptop that
+ * is shut overnight would be.
+ */
+export async function getSentinelOneOverview(
+  tx: HelmTx,
+  limits: { threats?: number; devices?: number } = {},
+): Promise<SentinelOneOverview> {
+  const [connection] = await tx<{
+    base_url: string; sync_enabled: boolean; last_success_at: Date | null; mapped_sites: number;
+  }[]>`
+    SELECT c.base_url, c.sync_enabled, c.last_success_at,
+           (SELECT count(*) FROM sentinelone_site s
+             WHERE s.connection_id = c.id AND s.organization_id IS NOT NULL)::int AS mapped_sites
+    FROM integration_connection c
+    WHERE c.provider = 'sentinelone' AND c.disabled_at IS NULL
+    ORDER BY c.created_at
+    LIMIT 1
+  `;
+
+  const perClient = await tx<{
+    organization_id: string; organization_name: string;
+    agents: number; threats: number; infected: number; isolated: number; offline: number; unhealthy: number;
+  }[]>`
+    WITH agent AS (
+      SELECT n.organization_id,
+             (coalesce((p ->> 'activeThreats')::int, 0) > 0 OR (p ->> 'infected') = 'true') AS infected,
+             (p ->> 'networkStatus') = 'disconnected' AS isolated,
+             ((p ->> 'lastActiveAt') IS NOT NULL
+               AND (p ->> 'lastActiveAt')::timestamptz < now() - interval '7 days') AS offline,
+             (p ? 'operationalState' OR (p ->> 'pendingUninstall') = 'true'
+               OR (p ->> 'rebootRequired') = 'true'
+               OR jsonb_array_length(CASE WHEN jsonb_typeof(p -> 'userActionsNeeded') = 'array'
+                                          THEN p -> 'userActionsNeeded' ELSE '[]' END) > 0) AS unhealthy
+      FROM external_identity ei
+      CROSS JOIN LATERAL (SELECT ei.profile AS p) prof
+      JOIN asset_node n ON n.id = ei.node_id AND n.archived_at IS NULL
+      WHERE ei.external_type = 'sentinelone_agent' AND jsonb_typeof(ei.profile) = 'object'
+    ),
+    agents AS (
+      SELECT organization_id,
+             count(*)::int AS agents,
+             count(*) FILTER (WHERE infected)::int AS infected,
+             count(*) FILTER (WHERE isolated)::int AS isolated,
+             count(*) FILTER (WHERE offline)::int AS offline,
+             count(*) FILTER (WHERE unhealthy)::int AS unhealthy
+      FROM agent GROUP BY organization_id
+    ),
+    threats AS (
+      SELECT organization_id, count(*)::int AS threats FROM sentinelone_threat GROUP BY organization_id
+    )
+    SELECT o.id AS organization_id, o.name AS organization_name,
+           coalesce(a.agents, 0) AS agents, coalesce(t.threats, 0) AS threats,
+           coalesce(a.infected, 0) AS infected, coalesce(a.isolated, 0) AS isolated,
+           coalesce(a.offline, 0) AS offline, coalesce(a.unhealthy, 0) AS unhealthy
+    FROM organization o
+    LEFT JOIN agents a ON a.organization_id = o.id
+    LEFT JOIN threats t ON t.organization_id = o.id
+    WHERE o.deleted_at IS NULL AND (a.organization_id IS NOT NULL OR t.organization_id IS NOT NULL)
+    ORDER BY coalesce(t.threats, 0) + coalesce(a.infected, 0) DESC,
+             coalesce(a.isolated, 0) DESC,
+             coalesce(a.unhealthy, 0) + coalesce(a.offline, 0) DESC,
+             o.name
+  `;
+
+  const threatRows = await tx<{
+    id: string; threat_name: string; classification: string | null; confidence_level: string | null;
+    mitigation_status: string | null; incident_status: string | null; identified_at: Date | null;
+    computer_name: string | null; node_id: string | null; organization_id: string;
+    organization_name: string; base_url: string | null; total: number;
+  }[]>`
+    SELECT t.s1_threat_id AS id, t.threat_name, t.classification, t.confidence_level,
+           t.mitigation_status, t.incident_status, t.identified_at, t.computer_name,
+           n.id AS node_id, o.id AS organization_id, o.name AS organization_name,
+           c.base_url, count(*) OVER ()::int AS total
+    FROM sentinelone_threat t
+    JOIN organization o ON o.id = t.organization_id AND o.deleted_at IS NULL
+    LEFT JOIN integration_connection c ON c.id = t.connection_id
+    LEFT JOIN external_identity ei
+      ON ei.connection_id = t.connection_id AND ei.external_type = 'sentinelone_agent'
+     AND ei.external_id = t.s1_agent_id
+    LEFT JOIN asset_node n ON n.id = ei.node_id AND n.archived_at IS NULL
+    ORDER BY (t.mitigation_status IS DISTINCT FROM 'mitigated'
+              AND t.mitigation_status IS DISTINCT FROM 'marked_as_benign') DESC,
+             (t.confidence_level = 'malicious') DESC,
+             t.identified_at DESC NULLS LAST
+    LIMIT ${limits.threats ?? 8}
+  `;
+
+  const deviceRows = await tx<{
+    node_id: string; name: string; organization_id: string; organization_name: string;
+    issues: string[]; agent_id: string | null; total: number;
+  }[]>`
+    WITH flagged AS (
+      SELECT n.id AS node_id, n.name, o.id AS organization_id, o.name AS organization_name,
+             p ->> 'agentId' AS agent_id,
+             array_remove(ARRAY[
+               CASE WHEN coalesce((p ->> 'activeThreats')::int, 0) > 0
+                    THEN (p ->> 'activeThreats') || ' active threat'
+                         || CASE WHEN (p ->> 'activeThreats')::int = 1 THEN '' ELSE 's' END
+                    WHEN (p ->> 'infected') = 'true' THEN 'Infected' END,
+               CASE WHEN (p ->> 'networkStatus') = 'disconnected' THEN 'Isolated' END,
+               CASE WHEN p ? 'operationalState'
+                    THEN 'Agent ' || replace(p ->> 'operationalState', '_', ' ') END,
+               CASE WHEN (p ->> 'pendingUninstall') = 'true' THEN 'Pending uninstall' END,
+               CASE WHEN (p ->> 'rebootRequired') = 'true' THEN 'Needs a reboot' END,
+               CASE WHEN jsonb_array_length(CASE WHEN jsonb_typeof(p -> 'userActionsNeeded') = 'array'
+                                                 THEN p -> 'userActionsNeeded' ELSE '[]' END) > 0
+                    THEN 'User action needed' END,
+               CASE WHEN (p ->> 'lastActiveAt') IS NOT NULL
+                         AND (p ->> 'lastActiveAt')::timestamptz < now() - interval '7 days'
+                    THEN 'Offline since ' || to_char((p ->> 'lastActiveAt')::timestamptz, 'DD Mon') END
+             ], NULL) AS issues,
+             (coalesce((p ->> 'activeThreats')::int, 0) > 0 OR (p ->> 'infected') = 'true') AS infected,
+             (p ->> 'networkStatus') = 'disconnected' AS isolated
+      FROM external_identity ei
+      CROSS JOIN LATERAL (SELECT ei.profile AS p) prof
+      JOIN asset_node n ON n.id = ei.node_id AND n.archived_at IS NULL
+      JOIN organization o ON o.id = n.organization_id AND o.deleted_at IS NULL
+      WHERE ei.external_type = 'sentinelone_agent' AND jsonb_typeof(ei.profile) = 'object'
+    )
+    SELECT node_id, name, organization_id, organization_name, issues, agent_id,
+           count(*) OVER ()::int AS total
+    FROM flagged
+    WHERE cardinality(issues) > 0
+    ORDER BY infected DESC, isolated DESC, cardinality(issues) DESC, organization_name, name
+    LIMIT ${limits.devices ?? 8}
+  `;
+
+  const totals = perClient.reduce<SentinelOneTotals>((sum, r) => ({
+    agents: sum.agents + r.agents,
+    threats: sum.threats + r.threats,
+    infected: sum.infected + r.infected,
+    isolated: sum.isolated + r.isolated,
+    offline: sum.offline + r.offline,
+    unhealthy: sum.unhealthy + r.unhealthy,
+  }), { ...ZERO });
+
+  return {
+    connection: connection
+      ? {
+        baseUrl: connection.base_url,
+        syncEnabled: connection.sync_enabled,
+        lastSuccessAt: connection.last_success_at?.toISOString() ?? null,
+        mappedSites: connection.mapped_sites,
+      }
+      : null,
+    totals,
+    clients: perClient.map((r) => ({
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      agents: r.agents,
+      threats: r.threats,
+      infected: r.infected,
+      isolated: r.isolated,
+      offline: r.offline,
+      unhealthy: r.unhealthy,
+    })),
+    threats: threatRows.map((r) => ({
+      id: r.id,
+      name: r.threat_name,
+      classification: r.classification,
+      confidenceLevel: r.confidence_level,
+      mitigationStatus: r.mitigation_status,
+      incidentStatus: r.incident_status,
+      identifiedAt: r.identified_at?.toISOString() ?? null,
+      computerName: r.computer_name,
+      nodeId: r.node_id,
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      consoleUrl: r.base_url,
+    })),
+    threatTotal: threatRows[0]?.total ?? 0,
+    devices: deviceRows.map((r) => ({
+      nodeId: r.node_id,
+      name: r.name,
+      organizationId: r.organization_id,
+      organizationName: r.organization_name,
+      issues: r.issues,
+      agentId: r.agent_id,
+    })),
+    deviceTotal: deviceRows[0]?.total ?? 0,
+  };
+}

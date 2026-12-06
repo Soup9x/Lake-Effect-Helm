@@ -18,6 +18,10 @@
  *   DELETE DOCUMENTATION. An agent gone from SentinelOne, or decommissioned
  *   there, stays in Helm; its last-seen time stops moving, which says so.
  *
+ *   FAIL A RUN OVER THREATS. The unresolved threats (1360) are read after
+ *   the agents; if SentinelOne refuses them the run is partial, says why, and
+ *   the last list Helm had is kept rather than emptied.
+ *
  *   SEND THE TOKEN ANYWHERE BUT SENTINELONE. The connection's address is held
  *   to *.sentinelone.net by a trigger, and the token is revealed through the
  *   audited path with purpose 'integration', one audit row per run.
@@ -26,8 +30,10 @@ import { withTenant, db } from '../lib/db/client';
 import type { Job, JobContext, JobResult } from './runtime';
 import { describeError } from './runtime';
 import { getSecretService } from '../lib/services';
-import { SentinelOneError, listAgents, listSites, type SentinelOneAgent, type SentinelOneTarget } from '../lib/sentinelone/client';
-import { isRetired, mapAgent, mapProfile } from '../lib/sentinelone/devices';
+import {
+  SentinelOneError, listAgents, listSites, listThreats, type SentinelOneAgent, type SentinelOneTarget,
+} from '../lib/sentinelone/client';
+import { isRetired, mapAgent, mapProfile, mapThreat, type ThreatRecord } from '../lib/sentinelone/devices';
 import { siteRecord, type SiteRecord } from '../lib/sentinelone/sites';
 
 interface DueRow {
@@ -89,13 +95,13 @@ async function syncSentinelOne(ctx: JobContext): Promise<JobResult> {
         async (tx) => tx`
           SELECT helm.finish_sync_run(
             ${runId}::uuid,
-            ${counts.failed > 0 ? 'partial' : 'success'}::sync_run_status,
+            ${counts.failed > 0 || counts.threatsError ? 'partial' : 'success'}::sync_run_status,
             ${counts.seen}, ${counts.created}, ${counts.updated}, ${counts.skipped}, ${counts.failed},
             NULL,
-            ${counts.failed > 0 ? `${counts.failed} agent(s) could not be saved: ${counts.firstError}` : null},
+            ${runWarning(counts)},
             ${tx.json({
               unchanged: counts.unchanged, sites: counts.sites, mapped_sites: counts.mappedSites,
-              retired: counts.retired,
+              retired: counts.retired, threats: counts.threats,
             })})
         `,
         { role: 'worker' },
@@ -136,6 +142,17 @@ interface SyncCounts {
   mappedSites: number;
   retired: number;
   firstError: string | null;
+  /** Unresolved threats stored, or null when they could not be read. */
+  threats: number | null;
+  threatsError: string | null;
+}
+
+function runWarning(counts: SyncCounts): string | null {
+  const parts = [
+    counts.failed > 0 ? `${counts.failed} agent(s) could not be saved: ${counts.firstError}` : null,
+    counts.threatsError ? `Threats could not be read: ${counts.threatsError}` : null,
+  ].filter((p): p is string => p !== null);
+  return parts.length > 0 ? parts.join(' · ') : null;
 }
 
 async function mappedSites(connectionId: string, actor: Actor): Promise<Map<string, string>> {
@@ -179,6 +196,8 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
 
   let sites: SiteRecord[];
   let agents: SentinelOneAgent[] = [];
+  let threats: ThreatRecord[] | null = [];
+  let threatsError: string | null = null;
   let mapping: Map<string, string>;
   try {
     const target: SentinelOneTarget = {
@@ -199,7 +218,19 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     // even read.
     const known = new Set(sites.map((s) => s.id));
     const wanted = [...mapping.keys()].filter((id) => known.has(id));
-    if (wanted.length > 0) agents = await listAgents(target, wanted);
+    if (wanted.length > 0) {
+      agents = await listAgents(target, wanted);
+      // Best effort: the agents are the sync; threats are what it adds.
+      try {
+        threats = (await listThreats(target, wanted)).map(mapThreat);
+      } catch (error) {
+        threats = null;
+        threatsError = error instanceof SentinelOneError
+          ? `${error.message}${error.remedy ? ` — ${error.remedy}` : ''}`
+          : String(describeError(error).error ?? 'failed');
+        log.warn('threats not read', describeError(error));
+      }
+    }
   } finally {
     revealed.value.dispose();
   }
@@ -207,6 +238,7 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
   const counts: SyncCounts = {
     seen: agents.length, created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0,
     sites: sites.length, mappedSites: mapping.size, retired: 0, firstError: null,
+    threats: null, threatsError,
   };
 
   for (const agent of agents) {
@@ -240,6 +272,22 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
       counts.firstError ??= `${mapped.name}: ${String(described.error ?? 'failed')}`;
       log.warn('agent not saved', { agent: mapped.externalId, ...described });
     }
+  }
+
+  // After the agents, so a threat's machine is already documented when the
+  // dashboard joins the two. Kept as it was when the threats were not read.
+  if (threats) {
+    const list = threats;
+    counts.threats = await withTenant(
+      actor,
+      async (tx) => {
+        const [stored] = await tx<{ record_sentinelone_threats: number }[]>`
+          SELECT helm.record_sentinelone_threats(${connectionId}::uuid, ${tx.json(list as never)})
+        `;
+        return stored?.record_sentinelone_threats ?? 0;
+      },
+      { role: 'worker' },
+    );
   }
 
   return counts;

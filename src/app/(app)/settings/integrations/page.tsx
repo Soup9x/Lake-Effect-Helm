@@ -100,13 +100,16 @@ export default async function IntegrationSettingsPage() {
           internalOrganizationId={internalOrganizationId}
         />
 
-        <SentinelOneSettingsCard
-          initial={sentinelone}
-          organizations={organizations}
-          canManage={canManageRmm}
-          canCreateClients={canCreateClients}
-          internalOrganizationId={internalOrganizationId}
-        />
+        {/* The dashboard's SentinelOne widget links here when it is not set up (1360). */}
+        <div id="sentinelone" className="scroll-mt-20">
+          <SentinelOneSettingsCard
+            initial={sentinelone}
+            organizations={organizations}
+            canManage={canManageRmm}
+            canCreateClients={canCreateClients}
+            internalOrganizationId={internalOrganizationId}
+          />
+        </div>
 
         <M365SettingsCard initial={m365} organizations={organizations} canManage={canManageM365} />
 
