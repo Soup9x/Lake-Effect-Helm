@@ -50,7 +50,7 @@ export function ViewHeader({
         <h1 className="truncate text-xl font-semibold tracking-tight text-ink">{title}</h1>
         {description && <p className="mt-0.5 max-w-2xl text-sm text-ink-muted">{description}</p>}
       </div>
-      {actions && <div className="flex shrink-0 items-center gap-2">{actions}</div>}
+      {actions && <div className="flex min-w-0 flex-wrap items-center gap-2">{actions}</div>}
     </header>
   );
 }

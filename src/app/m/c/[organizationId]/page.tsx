@@ -79,7 +79,7 @@ export default async function FieldClientPage({
               className={cn(
                 'shrink-0 rounded-full border px-3.5 py-1.5 text-sm',
                 list?.tab === t
-                  ? 'border-brand bg-brand text-on-brand'
+                  ? 'border-brand-fill bg-brand-fill text-on-brand'
                   : 'border-border bg-surface-raised text-ink',
               )}
             >

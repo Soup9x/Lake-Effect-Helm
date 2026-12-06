@@ -218,7 +218,7 @@ export function SearchBox() {
                   'flex min-w-0 items-center gap-1 rounded-full border px-3 py-1 text-xs',
                   s === 'client' ? 'truncate' : 'shrink-0',
                   current === s
-                    ? 'border-transparent bg-brand font-medium text-on-brand'
+                    ? 'border-transparent bg-brand-fill font-medium text-on-brand'
                     : 'border-border text-ink-muted hover:border-border-strong hover:text-ink',
                 )}
               >

@@ -10,6 +10,8 @@ import { UnifiSettingsCard } from '@/components/unifi-settings';
 import { NinjaSettingsCard } from '@/components/ninja-settings';
 import { Action1SettingsCard } from '@/components/action1-settings';
 import { readAction1Settings } from '@/lib/action1/queries';
+import { SentinelOneSettingsCard } from '@/components/sentinelone-settings';
+import { readSentinelOneSettings } from '@/lib/sentinelone/queries';
 import { M365SettingsCard } from '@/components/m365-settings';
 import { ProxmoxSettingsCard } from '@/components/proxmox-settings';
 import { HomarrSettingsCard } from '@/components/homarr-settings';
@@ -23,7 +25,7 @@ import { readTenantSummary } from '@/lib/tenant/queries';
 import { requestOrigin } from '@/lib/settings/origin';
 
 /**
- * Administration → Integrations: NinjaOne, Action1, Microsoft 365, Proxmox, Homarr, UniFi, and whether
+ * Administration → Integrations: NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, UniFi, and whether
  * Helm checks domains and certificates itself.
  */
 export default async function IntegrationSettingsPage() {
@@ -31,10 +33,10 @@ export default async function IntegrationSettingsPage() {
   const origin = await requestOrigin();
 
   const {
-    tenant, unifi, organizations, externalChecks, ninja, action1, m365, proxmox, canManageNetwork, canManageRmm, canManageM365,
+    tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, proxmox, canManageNetwork, canManageRmm, canManageM365,
     canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks,
   } = await withTenant(actorOf(identity), async (tx, session) => {
-    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1] = await Promise.all([
+    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
       listUnifiMappings(tx),
       listOrganizationOptions(tx),
@@ -56,12 +58,13 @@ export default async function IntegrationSettingsPage() {
       tx<{ id: string }[]>`SELECT id FROM organization WHERE is_msp_internal AND deleted_at IS NULL LIMIT 1`,
       listProxmoxConnections(tx),
       readAction1Settings(tx),
+      readSentinelOneSettings(tx),
     ]);
     // Board links are tenant:write's to see as well as to make; the function
     // refuses anybody else, so it is only asked for an administrator.
     const homarrLinks: BoardLinkRow[] = session.permissions.includes('tenant:write') ? await listBoardLinks(tx) : [];
     return {
-      tenant, unifi, organizations, externalChecks, ninja, action1, m365, proxmox, homarrLinks,
+      tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, proxmox, homarrLinks,
       canManageNetwork: networkRows[0]?.permitted ?? false,
       canManageRmm: session.permissions.includes('integration:rmm:manage'),
       canManageM365: session.permissions.includes('integration:m365:manage'),
@@ -75,7 +78,7 @@ export default async function IntegrationSettingsPage() {
     <>
       <PageHeader
         title="Integrations"
-        description="NinjaOne, Action1, Microsoft 365, Proxmox, Homarr, UniFi, and domain and certificate checking."
+        description="NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, UniFi, and domain and certificate checking."
         trail={[{ label: 'Administration', href: '/settings' }]}
       />
       <PageBody>
@@ -91,6 +94,14 @@ export default async function IntegrationSettingsPage() {
 
         <Action1SettingsCard
           initial={action1}
+          organizations={organizations}
+          canManage={canManageRmm}
+          canCreateClients={canCreateClients}
+          internalOrganizationId={internalOrganizationId}
+        />
+
+        <SentinelOneSettingsCard
+          initial={sentinelone}
           organizations={organizations}
           canManage={canManageRmm}
           canCreateClients={canCreateClients}

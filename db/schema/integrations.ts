@@ -126,6 +126,28 @@ export const action1Organization = pgTable('action1_organization', {
 ]);
 
 /**
+ * SentinelOne's sites and the client each imports to (1340), as Action1's
+ * organizations are: a null organization is listed and not imported, and
+ * excludedAt says whether somebody chose that or nobody has decided yet.
+ */
+export const sentineloneSite = pgTable('sentinelone_site', {
+  tenantId: uuid('tenant_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  s1SiteId: text('s1_site_id').notNull(),
+  name: text('name').notNull(),
+  s1AccountId: text('s1_account_id'),
+  accountName: text('account_name'),
+  state: text('state'),
+  organizationId: uuid('organization_id'),
+  excludedAt: tstz('excluded_at'),
+  deviceCount: integer('device_count'),
+  seenAt: tstz('seen_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.s1SiteId] }),
+]);
+
+/**
  * NinjaOne's locations and the site each became (1080). applied is what the
  * sync last wrote to the site, so a field somebody edited is left alone.
  */

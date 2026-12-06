@@ -81,10 +81,13 @@ export const PATCH = tenantRoute(
           expires_at      = ${body.expiresAt === undefined ? tx`expires_at` : body.expiresAt},
           status          = COALESCE(${body.status ?? null}::membership_status, status),
           updated_at      = now()
-        WHERE user_id = ${userId.data}::uuid
+        WHERE user_id = ${userId.data}::uuid AND revoked_at IS NULL
         RETURNING user_id, role_key, status::text AS status
       `;
-      if (!updated) throw ApiError.invalid('that person has no access to this tenant');
+      // A revoked row is left alone here: setting it 'active' without clearing
+      // revoked_at would look restored and still be refused at sign-in. Restore
+      // has its own route, which does both.
+      if (!updated) throw ApiError.invalid('that person has no current access to this tenant — restore them first');
 
       return {
         membership: {

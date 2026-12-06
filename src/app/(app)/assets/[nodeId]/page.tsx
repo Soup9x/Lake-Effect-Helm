@@ -45,6 +45,9 @@ import { ninjaDeviceUrl } from '@/lib/ninja/links';
 import { Action1ProfileCard } from '@/components/action1-profile-card';
 import type { Action1Profile } from '@/lib/action1/devices';
 import { action1EndpointsUrl } from '@/lib/action1/links';
+import { SentinelOneProfileCard } from '@/components/sentinelone-profile-card';
+import type { SentinelOneProfile } from '@/lib/sentinelone/devices';
+import { sentinelOneAgentUrl } from '@/lib/sentinelone/links';
 import { ProxmoxProfileCard } from '@/components/proxmox-profile-card';
 import type { ProxmoxProfile } from '@/lib/proxmox/machines';
 import { proxmoxResourceUrl } from '@/lib/proxmox/links';
@@ -366,6 +369,15 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       ORDER BY ei.last_synced_at DESC LIMIT 1
     `;
 
+    // What SentinelOne reports beyond the device's own fields (1340).
+    const [sentinelOneProfile] = await tx<{ profile: SentinelOneProfile; last_synced_at: Date; base_url: string }[]>`
+      SELECT ei.profile, ei.last_synced_at, c.base_url
+      FROM external_identity ei
+      JOIN integration_connection c ON c.id = ei.connection_id
+      WHERE ei.node_id = ${node.id}::uuid AND ei.external_type = 'sentinelone_agent' AND ei.profile IS NOT NULL
+      ORDER BY ei.last_synced_at DESC LIMIT 1
+    `;
+
     // What Proxmox reports for a host or guest (1110).
     const [proxmoxProfile] = await tx<{ profile: ProxmoxProfile; last_synced_at: Date; base_url: string }[]>`
       SELECT ei.profile, ei.last_synced_at, c.base_url
@@ -377,7 +389,8 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
     `;
 
     return {
-      synced, ninjaProfile: ninjaProfile ?? null, action1Profile: action1Profile ?? null, proxmoxProfile: proxmoxProfile ?? null,
+      synced, ninjaProfile: ninjaProfile ?? null, action1Profile: action1Profile ?? null,
+      sentinelOneProfile: sentinelOneProfile ?? null, proxmoxProfile: proxmoxProfile ?? null,
       node, detail: detailRows.shown, detailRaw: detailRows.raw, edges, secrets, sites, record, template, schedules, runs, diagrams,
       attachments, documents, device,
       canDeleteAttachments: session.permissions.includes('asset:delete'),
@@ -396,7 +409,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
 
   if (!data) notFound();
   const {
-    synced, ninjaProfile, action1Profile, proxmoxProfile,
+    synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile,
     node, detail, detailRaw, edges, secrets, sites, record, template, schedules, runs, diagrams, totp, canReveal, canManageSeed, canChangePassword,
     canAuthorProcedures, canRunChecklists, assignable, checkSetting, checkRow,
     attachments, documents, canDeleteAttachments, device, history,
@@ -920,6 +933,13 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
                 profile={action1Profile.profile}
                 syncedAt={action1Profile.last_synced_at.toISOString()}
                 action1Url={action1EndpointsUrl(action1Profile.base_url, action1Profile.profile.orgId)}
+              />
+            )}
+            {sentinelOneProfile && (
+              <SentinelOneProfileCard
+                profile={sentinelOneProfile.profile}
+                syncedAt={sentinelOneProfile.last_synced_at.toISOString()}
+                sentinelOneUrl={sentinelOneAgentUrl(sentinelOneProfile.base_url, sentinelOneProfile.profile.agentId)}
               />
             )}
             {proxmoxProfile && (

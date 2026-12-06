@@ -146,8 +146,8 @@ export function DeviceAttentionWidget({ rows, total }: { rows: DeviceAttentionRo
       {rows.length === 0 ? (
         <Empty>
           <ShieldCheck className="mr-1 inline size-4 text-ok" aria-hidden />
-          Nothing from NinjaOne or Action1 needs a look: no devices offline, short of disk,
-          behind on critical patches or waiting on a reboot.
+          Nothing from NinjaOne, Action1 or SentinelOne needs a look: no devices offline, short of disk,
+          behind on critical patches, with active threats or waiting on a reboot.
         </Empty>
       ) : (
         <ul className="divide-y divide-border">

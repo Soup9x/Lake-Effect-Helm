@@ -504,6 +504,98 @@ export async function archiveDocumentsForDelete(
   return { files: files.map((r) => r.id), pages: pages.map((r) => r.id) };
 }
 
+// ---------------------------------------------------------------------------
+// Moving documents between folders
+// ---------------------------------------------------------------------------
+
+/**
+ * Move a selection from a client's Documents into one folder, or to the top.
+ *
+ * A selection here can hold all three things the Documents list shows —
+ * folders, uploaded files and written documents — because the ids of the three
+ * tables never collide. Each table gets one UPDATE under the caller's RLS, the
+ * same as moving one item at a time through its own PATCH, and every rule that
+ * matters is the database's, not this function's:
+ *
+ *   - the destination must be the SAME client's: each folder key is
+ *     (id, tenant_id, organization_id), so another client's folder is a 23503;
+ *   - a folder cannot go inside itself or its own subfolder, and the tree
+ *     cannot be deeper than sixteen: document_folder_guard, a 23514;
+ *   - a name must be free in the destination: the sibling unique indexes, a
+ *     23505;
+ *   - anything moved under an internal-only folder becomes internal-only: the
+ *     folder guards, on the way in.
+ *
+ * Any one of those refuses the WHOLE move, and the transaction rolls back, as
+ * every bulk action here does.
+ */
+export async function bulkMoveDocuments(
+  tx: HelmTx,
+  ids: string[],
+  folderId: string | null,
+): Promise<BulkOutcome> {
+  const selection = normaliseSelection(ids);
+
+  if (folderId !== null) {
+    // Read through RLS, so a folder this person cannot see is "no such folder"
+    // rather than a destination the foreign key would quietly accept.
+    const [folder] = await tx<{ id: string }[]>`
+      SELECT id FROM document_folder WHERE id = ${folderId}::uuid
+    `;
+    if (!folder) throw ApiError.invalid('that folder does not exist, or is not yours to move things into');
+    if (selection.includes(folderId)) {
+      throw ApiError.invalid('a folder cannot be moved inside itself');
+    }
+  }
+
+  let rows: { id: string }[];
+  try {
+    rows = [
+      ...(await tx<{ id: string }[]>`
+        UPDATE document_folder SET parent_id = ${folderId}::uuid
+        WHERE id = ANY(${selection}::uuid[])
+        RETURNING id
+      `),
+      ...(await tx<{ id: string }[]>`
+        UPDATE attachment SET folder_id = ${folderId}::uuid
+        WHERE id = ANY(${selection}::uuid[]) AND is_document AND deleted_at IS NULL
+        RETURNING id
+      `),
+      ...(await tx<{ id: string }[]>`
+        UPDATE document_page SET folder_id = ${folderId}::uuid, updated_at = now()
+        WHERE id = ANY(${selection}::uuid[]) AND deleted_at IS NULL
+        RETURNING id
+      `),
+    ];
+  } catch (error) {
+    throw translateMoveError(error);
+  }
+
+  return requireAll(selection, rows.map((r) => r.id), 'move');
+}
+
+/** The database's refusals of a move, as sentences. */
+function translateMoveError(error: unknown): unknown {
+  const code = (error as { code?: string } | null)?.code;
+  const message = String((error as { message?: string } | null)?.message ?? '');
+  if (code === '42501') {
+    return ApiError.forbidden('Those items are not yours to move. Nothing was changed.');
+  }
+  if (code === '23505') {
+    return ApiError.conflict(
+      'Something with the same name is already in that folder. Rename one of them, then move again. Nothing was changed.',
+    );
+  }
+  if (code === '23503') {
+    return ApiError.invalid('That folder belongs to a different client. Nothing was changed.');
+  }
+  if (code === '23514' && message.includes('helm:')) {
+    const first = (message.split('\n')[0] ?? message).replace(/^helm:\s*/, '');
+    return ApiError.invalid(`${first[0]?.toUpperCase() ?? ''}${first.slice(1)}. Nothing was changed.`);
+  }
+  return error;
+}
+
 /** The entity type a bulk audit row names. 'document' spans two tables; named for the list. */
 export function auditEntity(target: BulkTarget): string {
   switch (target) {

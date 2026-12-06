@@ -175,6 +175,7 @@ export async function readBoardView(raw: string): Promise<BoardView | null> {
 const PROVIDER_LABELS: Record<string, string> = {
   ninja_one: 'NinjaOne',
   action1: 'Action1',
+  sentinelone: 'SentinelOne',
   microsoft_graph: 'Microsoft 365',
   proxmox: 'Proxmox',
 };

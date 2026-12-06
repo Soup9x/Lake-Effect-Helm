@@ -74,7 +74,7 @@ const root = hostEl.attachShadow({ mode: 'closed' });
 root.innerHTML = `<style>
   :host { all: initial; }
   .icon { position: absolute; z-index: 2147483646; width: ${ICON_SIZE}px; height: ${ICON_SIZE}px; padding: 0; margin: 0;
-    border: 0; border-radius: 5px; background: #0b6db0; color: #fff; display: grid; place-items: center; cursor: pointer;
+    border: 0; border-radius: 5px; background: #F26B1D; color: #16181D; display: grid; place-items: center; cursor: pointer;
     box-shadow: 0 1px 2px #0004; opacity: .92; }
   .icon:hover { opacity: 1; }
   .icon.locked { background: #4b5563; }
