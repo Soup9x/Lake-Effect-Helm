@@ -31,6 +31,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { NINJA_REGIONS } from '@/lib/ninja/client';
 import type { NinjaSettings } from '@/lib/ninja/queries';
 import { SyncWaitingNotice } from './sync-waiting-notice';
+import { RetireIntegrationSection } from './retire-integration';
 
 interface OrganizationOption {
   id: string;
@@ -499,6 +500,8 @@ export function NinjaSettingsCard({
             </Table>
           </section>
         )}
+
+        {connection && canManage && <RetireIntegrationSection provider="ninja_one" label="NinjaOne" />}
       </CardContent>
     </Card>
   );

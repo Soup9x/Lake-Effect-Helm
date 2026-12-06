@@ -31,6 +31,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { ACTION1_REGIONS } from '@/lib/action1/client';
 import type { Action1Settings } from '@/lib/action1/queries';
 import { SyncWaitingNotice } from './sync-waiting-notice';
+import { RetireIntegrationSection } from './retire-integration';
 
 interface OrganizationOption {
   id: string;
@@ -483,6 +484,8 @@ export function Action1SettingsCard({
             </Table>
           </section>
         )}
+
+        {connection && canManage && <RetireIntegrationSection provider="action1" label="Action1" />}
       </CardContent>
     </Card>
   );

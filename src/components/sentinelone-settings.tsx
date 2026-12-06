@@ -30,6 +30,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import type { SentinelOneSettings } from '@/lib/sentinelone/queries';
 import { clientNameForSite } from '@/lib/sentinelone/sites';
 import { SyncWaitingNotice } from './sync-waiting-notice';
+import { RetireIntegrationSection } from './retire-integration';
 
 interface OrganizationOption {
   id: string;
@@ -507,6 +508,8 @@ export function SentinelOneSettingsCard({
             </Table>
           </section>
         )}
+
+        {connection && canManage && <RetireIntegrationSection provider="sentinelone" label="SentinelOne" />}
       </CardContent>
     </Card>
   );
