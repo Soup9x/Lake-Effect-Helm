@@ -23,19 +23,34 @@
   --color-ink-muted: oklch(50% 0.012 250);
   --color-ink-faint: oklch(63% 0.010 250);
 
-  /* Helm: a cold, deep blue. */
-  --color-brand: oklch(48% 0.13 235);
-  --color-brand-strong: oklch(40% 0.14 235);
-  --color-brand-tint: oklch(96% 0.02 235);
+  /*
+   * Helm: Signal Orange, #F26B1D, the hexagon in the logo (public/helm-mark.svg).
+   *
+   * The exact orange carries white text at only 3.05:1, short of the 4.5:1 that
+   * a link or a label needs. So on light surfaces the brand token is the same
+   * hue taken darker (#B64700, 5.41:1 on white, 4.75:1 on the tint). The exact
+   * #F26B1D is --color-brand-fill: every filled brand surface (primary buttons,
+   * selected chips, counters) in both themes, with the logo's near-black on it
+   * (--color-on-brand, 5.83:1), like the black ship's wheel on the orange
+   * hexagon. The hover fill is one step darker and still carries it at 4.73:1.
+   * Dark mode also uses the exact orange as the text brand, where it reads
+   * 6.17:1 on the page surface.
+   */
+  --color-brand-fill: #F26B1D;
+  --color-brand-fill-hover: #DD5C00;
+  --color-brand: oklch(54% 0.16 45);
+  --color-brand-strong: oklch(47% 0.15 45);
+  --color-brand-tint: oklch(96.5% 0.025 50);
 
   /*
    * The text that sits ON a filled brand or danger surface, as opposed to the
-   * ink that sits on a page surface. It is a token rather than a literal white
-   * because the fill underneath it is not the same lightness in both themes: a
-   * dark theme has to lighten that fill to keep it visible against a dark page,
-   * and white on a light blue is the kind of button nobody can read.
+   * ink that sits on a page surface. It is a token rather than a literal colour
+   * because a fill is not always the same lightness in both themes: a dark
+   * theme has to lighten the danger fill to keep it visible against a dark page,
+   * and white on a light fill is the kind of button nobody can read. The brand
+   * fill is Signal Orange in both themes, so its label is near-black in both.
    */
-  --color-on-brand: oklch(100% 0 0);
+  --color-on-brand: #16181D;
   --color-on-danger: oklch(100% 0 0);
 
   /* Severity, shared by expirations, alerts and audit outcomes. */
@@ -77,26 +92,14 @@
   --color-on-nav-tab-active: #121212;
 
   /*
-   * CALL TO ACTION — and the one place this palette does not take the brief
-   * literally.
-   *
-   * The specified #2ECC71 carries a white label at 2.10:1, and #27AE60 at
-   * 2.87:1. AA wants 4.5:1 for a label this size. A primary button that a
-   * technician hits a hundred times a day is the last place to ship a figure
-   * like that, and this file already refuses the same mistake in the other
-   * direction (see --color-on-brand).
-   *
-   * So the fill is darkened until white passes — 5.02:1 — which keeps the thing
-   * the brief is actually asking for: a green button with a white label. The
-   * original bright green is kept below as an accent for non-text use. To
-   * override, set --color-cta to #2ECC71 and --color-on-cta to #06261A, which
-   * measures 7.69:1 the other way round.
+   * CALL TO ACTION: the view-header "+ New" button. The same Signal Orange
+   * fill and near-black label as --color-brand-fill, in both themes.
    */
-  --color-cta: #15803D;
-  --color-cta-hover: #0F6B32;
-  --color-on-cta: #FFFFFF;
+  --color-cta: #F26B1D;
+  --color-cta-hover: #DD5C00;
+  --color-on-cta: #16181D;
   /* Non-text use only: the floating Support badge's ring, focus glow. */
-  --color-cta-accent: #2ECC71;
+  --color-cta-accent: #F26B1D;
 
   /* Secondary action (Import): slate grey, per the brief. */
   --color-action-secondary: #4A5568;
@@ -104,7 +107,7 @@
   --color-on-action-secondary: #FFFFFF;
 
   /* The underline under an active secondary tab. */
-  --color-subnav-active: oklch(52% 0.19 264);
+  --color-subnav-active: #F26B1D;
 
   /*
    * The content canvas. Light slate off-white with its own divider, so a data
@@ -168,9 +171,9 @@
  * on the time of day. Chroma comes down slightly: fully saturated red on a dark
  * surface vibrates.
  *
- * The brand blue gets considerably lighter. At 48% it is legible on white and
- * nearly invisible on a dark surface, and it is what marks the one link on the
- * page that goes to a client.
+ * The brand orange becomes the exact Signal Orange. The darker shade that keeps
+ * links legible on white would be muddy on a dark surface, and the brand is
+ * what marks the one link on the page that goes to a client.
  *
  * Two selectors, in this order: an explicit choice always wins, and the system
  * preference applies only when no explicit choice has been made. `:root:not([data-theme])`
@@ -191,12 +194,12 @@
     --color-ink-muted: oklch(72% 0.010 250);
     --color-ink-faint: oklch(58% 0.010 250);
 
-    --color-brand: oklch(70% 0.12 235);
-    --color-brand-strong: oklch(78% 0.13 235);
-    --color-brand-tint: oklch(28% 0.045 235);
+    --color-brand: #F26B1D;
+    --color-brand-strong: oklch(76% 0.15 48);
+    --color-brand-tint: oklch(30% 0.06 45);
 
     /* The fills got lighter, so what sits on them has to get darker. */
-    --color-on-brand: oklch(17% 0.03 235);
+    --color-on-brand: #16181D;
     --color-on-danger: oklch(17% 0.04 27);
 
     --color-sev-info: oklch(70% 0.03 250);
@@ -228,12 +231,12 @@
       --color-ink-muted: oklch(72% 0.010 250);
       --color-ink-faint: oklch(58% 0.010 250);
 
-      --color-brand: oklch(70% 0.12 235);
-      --color-brand-strong: oklch(78% 0.13 235);
-      --color-brand-tint: oklch(28% 0.045 235);
+      --color-brand: #F26B1D;
+      --color-brand-strong: oklch(76% 0.15 48);
+      --color-brand-tint: oklch(30% 0.06 45);
 
       /* The fills got lighter, so what sits on them has to get darker. */
-      --color-on-brand: oklch(17% 0.03 235);
+      --color-on-brand: #16181D;
       --color-on-danger: oklch(17% 0.04 27);
 
       --color-sev-info: oklch(70% 0.03 250);

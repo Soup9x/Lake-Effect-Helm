@@ -15,8 +15,8 @@
  * middle of its leaves is not a tree any more. Folders sort among themselves by
  * the active column and then sit above every asset row.
  */
-import { useEffect, useMemo, useState, type ReactNode } from 'react';
-import { ArrowDown, ArrowUp, ChevronsUpDown, Flag, Folder } from 'lucide-react';
+import { useEffect, useMemo, useState, type DragEvent, type ReactNode } from 'react';
+import { ArrowDown, ArrowUp, ChevronsUpDown, CornerLeftUp, Flag, Folder } from 'lucide-react';
 import { cn } from '@/lib/ui/cn';
 import { matchesBrowse, retainVisible } from '@/lib/ui/browse';
 import { RowActionIcons, type RowAction } from './row-action-icons';
@@ -48,6 +48,27 @@ export interface GridRow {
 
 type Direction = 'asc' | 'desc';
 
+/**
+ * Drag and drop onto folder rows (Documents).
+ *
+ * Rows the caller allows are draggable; folder rows are the drop targets, and
+ * so is the optional "Up to …" row at the top, which stands for the folder
+ * above. Dragging a ticked row drags every ticked row with it, the way a file
+ * manager does. The table only reports what was dropped where: moving is the
+ * caller's.
+ */
+export interface RowDrag<T> {
+  canDrag: (row: T) => boolean;
+  /** May these ids go into that folder (null: the top level)? Greys a target out while dragging. */
+  canDropInto: (ids: readonly string[], folderId: string | null) => boolean;
+  onDrop: (ids: string[], folderId: string | null) => void;
+  /** The row above the list, inside a folder: opens the parent, and takes drops for it. */
+  up?: { label: string; href: string; folderId: string | null } | null | undefined;
+}
+
+const DRAG_TYPE = 'application/x-helm-rows';
+const UP = '__up__';
+
 export function DataTable<T extends GridRow>({
   rows,
   columns,
@@ -57,6 +78,7 @@ export function DataTable<T extends GridRow>({
   onSelectionChange,
   hiddenColumns,
   clearSelectionSignal,
+  drag,
 }: {
   rows: readonly T[];
   columns: readonly Column<T>[];
@@ -78,6 +100,8 @@ export function DataTable<T extends GridRow>({
   clearSelectionSignal?: number | undefined;
   /** Column keys the viewer has turned off. The first column is never in here. */
   hiddenColumns?: ReadonlySet<string> | undefined;
+  /** Drag rows onto folder rows. Omitted everywhere but Documents. */
+  drag?: RowDrag<T> | undefined;
 }) {
   /*
    * Hidden columns are filtered out HERE rather than at every use below, so the
@@ -92,6 +116,8 @@ export function DataTable<T extends GridRow>({
 
   const [sort, setSort] = useState<{ key: string; direction: Direction } | null>(null);
   const [selected, setSelected] = useState<ReadonlySet<string>>(new Set());
+  const [dragging, setDragging] = useState<string[] | null>(null);
+  const [over, setOver] = useState<string | null>(null);
 
   // Not wrapped in a "did it change" guard: the signal only ever arrives when a
   // caller asked for a clear, and clearing an already-empty set is free.
@@ -169,6 +195,59 @@ export function DataTable<T extends GridRow>({
     if (kept) setSelection(kept);
   }, [filtered]);
 
+  const byId = useMemo(() => new Map(rows.map((r) => [r.id, r])), [rows]);
+
+  function startDrag(event: DragEvent, row: T) {
+    if (!drag) return;
+    // A ticked row brings the rest of the ticked rows; an unticked one goes alone.
+    const ids = selected.has(row.id)
+      ? [...selected].filter((id) => { const r = byId.get(id); return r ? drag.canDrag(r) : false; })
+      : [row.id];
+    event.dataTransfer.effectAllowed = 'move';
+    event.dataTransfer.setData(DRAG_TYPE, JSON.stringify(ids));
+    if (ids.length > 1) {
+      // A small "3 items" chip rather than a ghost of one row, so it is clear
+      // the whole selection is travelling.
+      const chip = document.createElement('div');
+      chip.textContent = `${ids.length} items`;
+      chip.style.cssText =
+        'position:absolute;top:-1000px;padding:4px 10px;border-radius:9999px;background:#F26B1D;color:#16181D;font:600 12px system-ui';
+      document.body.appendChild(chip);
+      event.dataTransfer.setDragImage(chip, 10, 10);
+      setTimeout(() => chip.remove(), 0);
+    }
+    setDragging(ids);
+  }
+
+  function endDrag() {
+    setDragging(null);
+    setOver(null);
+  }
+
+  /** Handlers for a row that takes drops for `folderId`. */
+  function dropTarget(key: string, folderId: string | null) {
+    if (!drag || !dragging) return {};
+    const allowed = !dragging.includes(key) && drag.canDropInto(dragging, folderId);
+    return {
+      onDragOver: (event: DragEvent) => {
+        if (!allowed) return;
+        event.preventDefault();
+        event.dataTransfer.dropEffect = 'move';
+        if (over !== key) setOver(key);
+      },
+      onDragLeave: (event: DragEvent) => {
+        if (!(event.currentTarget as Node).contains(event.relatedTarget as Node | null) && over === key) setOver(null);
+      },
+      onDrop: (event: DragEvent) => {
+        event.preventDefault();
+        const ids = dragging;
+        endDrag();
+        if (allowed && ids.length > 0) drag.onDrop(ids, folderId);
+      },
+      'data-drop-allowed': allowed ? 'true' : 'false',
+    };
+  }
+
   const pickable = useMemo(() => sorted.filter((r) => !r.unselectable), [sorted]);
   const allVisibleSelected = pickable.length > 0 && pickable.every((r) => selected.has(r.id));
 
@@ -243,6 +322,23 @@ export function DataTable<T extends GridRow>({
         </thead>
 
         <tbody>
+          {drag?.up && (
+            <tr
+              {...dropTarget(UP, drag.up.folderId)}
+              className={cn(
+                'border-b border-canvas-border',
+                over === UP ? 'bg-brand-tint outline outline-2 -outline-offset-2 outline-brand' : 'hover:bg-surface-sunken/70',
+              )}
+            >
+              <td colSpan={visible.length + (selectable ? 3 : 2)} className="py-2 pl-6 pr-6">
+                <a href={drag.up.href} className="inline-flex items-center gap-2 text-ink-muted hover:text-ink hover:underline">
+                  <CornerLeftUp className="size-4" aria-hidden />
+                  {drag.up.label}
+                  {dragging && <span className="text-xs text-ink-faint">Drop here to move up</span>}
+                </a>
+              </td>
+            </tr>
+          )}
           {sorted.length === 0 ? (
             <tr>
               <td
@@ -256,7 +352,18 @@ export function DataTable<T extends GridRow>({
             sorted.map((row) => (
               <tr
                 key={row.id}
-                className="group border-b border-canvas-border last:border-0 hover:bg-surface-sunken/70"
+                draggable={drag?.canDrag(row) ?? false}
+                onDragStart={drag?.canDrag(row) ? (event) => startDrag(event, row) : undefined}
+                onDragEnd={drag ? endDrag : undefined}
+                {...(row.folder ? dropTarget(row.id, row.id) : {})}
+                className={cn(
+                  'group border-b border-canvas-border last:border-0',
+                  over === row.id
+                    ? 'bg-brand-tint outline outline-2 -outline-offset-2 outline-brand'
+                    : 'hover:bg-surface-sunken/70',
+                  dragging?.includes(row.id) && 'opacity-50',
+                  drag?.canDrag(row) && 'cursor-grab active:cursor-grabbing',
+                )}
               >
                 {selectable && row.unselectable && <td className="py-2 pl-6 pr-2" />}
                 {selectable && !row.unselectable && (

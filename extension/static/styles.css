@@ -1,6 +1,6 @@
 /*
  * Helm's own palette (src/app/globals.css), so the extension reads as part of
- * it: the near-black top bar, Helm's blue, its greys. Light and dark follow
+ * it: the near-black top bar, Helm's Signal Orange, its greys. Light and dark follow
  * the system unless the extension's settings choose one (html[data-theme]).
  */
 :root {
@@ -10,10 +10,13 @@
   --border: oklch(91% 0.005 250);
   --ink: oklch(24% 0.012 250);
   --muted: oklch(50% 0.012 250);
-  --brand: oklch(48% 0.13 235);
-  --brand-strong: oklch(40% 0.14 235);
-  --brand-tint: oklch(96% 0.02 235);
-  --on-brand: oklch(100% 0 0);
+  --brand: oklch(54% 0.16 45);
+  --brand-strong: oklch(47% 0.15 45);
+  --brand-tint: oklch(96.5% 0.025 50);
+  /* Signal Orange fills carry the logo's near-black (5.83:1); white would be 3.05:1. */
+  --brand-fill: #F26B1D;
+  --brand-fill-hover: #DD5C00;
+  --on-brand: #16181D;
   --ok: oklch(55% 0.13 155);
   --danger: oklch(55% 0.20 27);
   --canvas: #f8f9fa;
@@ -34,10 +37,10 @@
     --border: oklch(30% 0.010 250);
     --ink: oklch(93% 0.006 250);
     --muted: oklch(72% 0.010 250);
-    --brand: oklch(70% 0.12 235);
-    --brand-strong: oklch(78% 0.13 235);
-    --brand-tint: oklch(28% 0.045 235);
-    --on-brand: oklch(17% 0.03 235);
+    --brand: #F26B1D;
+    --brand-strong: oklch(76% 0.15 48);
+    --brand-tint: oklch(30% 0.06 45);
+    --on-brand: #16181D;
     --ok: oklch(70% 0.13 155);
     --danger: oklch(68% 0.18 27);
     --canvas: oklch(18% 0.008 250);
@@ -52,10 +55,10 @@
   --border: oklch(30% 0.010 250);
   --ink: oklch(93% 0.006 250);
   --muted: oklch(72% 0.010 250);
-  --brand: oklch(70% 0.12 235);
-  --brand-strong: oklch(78% 0.13 235);
-  --brand-tint: oklch(28% 0.045 235);
-  --on-brand: oklch(17% 0.03 235);
+  --brand: #F26B1D;
+  --brand-strong: oklch(76% 0.15 48);
+  --brand-tint: oklch(30% 0.06 45);
+  --on-brand: #16181D;
   --ok: oklch(70% 0.13 155);
   --danger: oklch(68% 0.18 27);
   --canvas: oklch(18% 0.008 250);
@@ -71,8 +74,8 @@ button {
 }
 button:hover { border-color: var(--brand); }
 button:disabled { opacity: 0.5; cursor: default; }
-button.primary { background: var(--brand); color: var(--on-brand); border-color: var(--brand); }
-button.primary:hover { background: var(--brand-strong); border-color: var(--brand-strong); }
+button.primary { background: var(--brand-fill); color: var(--on-brand); border-color: var(--brand-fill); }
+button.primary:hover { background: var(--brand-fill-hover); border-color: var(--brand-fill-hover); }
 input, select {
   border: 1px solid var(--border); background: var(--bg); border-radius: 6px; padding: 6px 8px;
 }
@@ -228,7 +231,7 @@ button.link { border: 0; background: none; color: var(--muted); padding: 4px 6px
   background: var(--border); border: 0; position: relative; cursor: pointer; transition: background .15s; }
 .toggle input::after { content: ''; position: absolute; top: 2px; left: 2px; width: 16px; height: 16px; border-radius: 50%;
   background: #fff; box-shadow: 0 1px 2px #0003; transition: transform .15s; }
-.toggle input:checked { background: var(--brand); }
+.toggle input:checked { background: var(--brand-fill); }
 .toggle input:checked::after { transform: translateX(14px); }
 .toggle input:focus-visible { outline: 2px solid var(--brand); outline-offset: 2px; }
 .never ul { list-style: none; margin: 0 0 8px; padding: 0; }

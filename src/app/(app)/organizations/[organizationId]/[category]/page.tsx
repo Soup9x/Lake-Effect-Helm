@@ -7,10 +7,14 @@ import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { categoryBySlug } from '@/lib/nav/org-categories';
 import { CategoryGrid, type CategoryRecord } from '@/components/shell/category-grid';
+import { LICENCE_SEAT_COLUMNS } from '@/lib/ui/licence-columns';
 import { ViewHeader } from '@/components/shell/view-header';
+import { RefreshButton } from '@/components/shell/refresh-button';
+import { breadcrumbs as folderTrail } from '@/lib/ui/documents';
 import { TabNav } from '@/components/shell/tab-nav';
 import { CategoryActions } from '@/components/shell/category-actions';
 import { DocumentsActions } from '@/components/shell/documents-actions';
+import { DocumentsLayoutSwitch, DocumentsLayoutToggle } from '@/components/documents-gallery';
 import { maxUploadBytes } from '@/lib/documents/limits';
 import { importSpecFor, templateFor } from '@/lib/import/specs';
 import { isClientRole } from '@/lib/ui/roles';
@@ -167,6 +171,7 @@ export default async function CategoryPage({
         requires_step_up: boolean | null; requires_reason: boolean | null;
         min_role_rank: number | null; archived: boolean;
         registered_at: string | null; expires_at: string | null; synced_type: string | null;
+        seats_used: number | null; seats_purchased: number | null; licence_expires_at: string | null;
       }[]>`
         SELECT n.id, n.name, n.status::text, n.archived_at IS NOT NULL AS archived,
                n.updated_at, u.name AS updated_by_name,
@@ -183,6 +188,11 @@ export default async function CategoryPage({
                -- text, so the grid sorts them as it sorts every other cell.
                to_char(dm.registered_at, 'YYYY-MM-DD') AS registered_at,
                to_char(dm.expires_at, 'YYYY-MM-DD') AS expires_at,
+               -- A licence's seats and end date, for the Licences columns.
+               -- Microsoft 365 keeps synced ones current (0990); the rest
+               -- are typed on the licence's Details card.
+               lic.seats_used, lic.seats_purchased,
+               to_char(lic.expires_at, 'YYYY-MM-DD') AS licence_expires_at,
                -- The integration that keeps it current, if any (1060). Only
                -- tenant-wide actors can read external_identity; for anybody
                -- else this is NULL and the row says nothing.
@@ -192,6 +202,7 @@ export default async function CategoryPage({
         LEFT JOIN app_user u ON u.id = n.updated_by
         LEFT JOIN credential c ON c.id = n.id
         LEFT JOIN domain dm ON dm.id = n.id
+        LEFT JOIN license lic ON lic.id = n.id
         LEFT JOIN v_secret_metadata m ON m.id = c.secret_id
         WHERE n.organization_id = ${organizationId}::uuid
           AND n.node_type = ${category.source}::node_type
@@ -244,7 +255,13 @@ export default async function CategoryPage({
           removeKind: 'node',
           nodeType: category.source,
           archived: r.archived,
-          cells: { registered: r.registered_at, expires: r.expires_at },
+          cells: category.source === 'license'
+            ? {
+                seatsUsed: r.seats_used == null ? null : String(r.seats_used),
+                seatsPurchased: r.seats_purchased == null ? null : String(r.seats_purchased),
+                expires: r.licence_expires_at,
+              }
+            : { registered: r.registered_at, expires: r.expires_at },
           permissions: {
             internalOnly: r.is_internal_only,
             ...(r.secret_id
@@ -394,7 +411,7 @@ export default async function CategoryPage({
      * same page. The folder's own path is the header's trail.
      */
     const current = typeof search.folder === 'string' && isUuid(search.folder) ? search.folder : null;
-    const [here, folders, docs, pages, totalRows] = await Promise.all([
+    const [here, folders, docs, pages, totalRows, allFolders] = await Promise.all([
       current
         ? tx<{ id: string; name: string; path: string[]; parent_id: string | null }[]>`
             SELECT f.id, f.name, helm.document_folder_path(f.id) AS path, f.parent_id
@@ -447,6 +464,12 @@ export default async function CategoryPage({
               + (SELECT count(*) FROM document_page WHERE organization_id = ${organizationId}::uuid
                    AND deleted_at IS NULL ${includeArchived ? tx`` : tx`AND archived_at IS NULL`}))::text AS n
       `,
+      // Every folder of the client, for Move to… and Paste: a destination can
+      // be anywhere in the tree, not only beside or below this folder.
+      tx<{ id: string; name: string; parent_id: string | null; is_internal_only: boolean }[]>`
+        SELECT id, name, parent_id, is_internal_only FROM document_folder
+        WHERE organization_id = ${organizationId}::uuid
+      `,
     ]);
     if (current && here.length === 0) return null;
 
@@ -455,6 +478,9 @@ export default async function CategoryPage({
       actorRoleRank,
       total: Number(totalRows[0]?.n ?? 0),
       folder: here[0] ? { id: here[0].id, name: here[0].name, path: here[0].path, parentId: here[0].parent_id } : null,
+      folderTree: allFolders.map((f) => ({
+        id: f.id, name: f.name, parentId: f.parent_id, isInternalOnly: f.is_internal_only,
+      })),
       records: [
         ...folders.map<CategoryRecord>((f) => ({
           id: f.id,
@@ -605,18 +631,24 @@ export default async function CategoryPage({
             ? [
                 { label: data.org.name, href: base },
                 { label: 'Documents', href: `${base}/documents` },
-                ...data.folder.path.slice(0, -1).map((name) => ({ label: name })),
+                ...folderCrumbs(data.folder, data.folderTree, `${base}/documents`),
               ]
             : [{ label: data.org.name, href: base }]
         }
         title={'folder' in data && data.folder ? data.folder.name : category.label}
         actions={
-          canWrite && category.source === 'attachment' ? (
-            <DocumentsActions
-              organizationId={organizationId}
-              folderId={'folder' in data && data.folder ? data.folder.id : null}
-              maxBytes={maxUploadBytes()}
-            />
+          category.source === 'attachment' ? (
+            <>
+              <RefreshButton />
+              <DocumentsLayoutToggle />
+              {canWrite && (
+                <DocumentsActions
+                  organizationId={organizationId}
+                  folderId={'folder' in data && data.folder ? data.folder.id : null}
+                  maxBytes={maxUploadBytes()}
+                />
+              )}
+            </>
           ) : canWrite ? (
             <CategoryActions
               organizationId={organizationId}
@@ -647,6 +679,16 @@ export default async function CategoryPage({
         tabs={tabs}
         activeHref={view === 'all' ? `${base}/${category.slug}` : `${base}/${category.slug}?view=${view}`}
       />
+      {/*
+        Documents can also be shown as a grid (the List / Grid switch in
+        the header). Everywhere else, and in List, the grid passes through.
+      */}
+      <DocumentsLayoutSwitch
+        enabled={category.source === 'attachment'}
+        records={data.records}
+        total={data.total}
+        emptyMessage={`No ${category.label.toLowerCase()} recorded for this client yet.`}
+      >
       <CategoryGrid
         records={data.records}
         /*
@@ -679,14 +721,52 @@ export default async function CategoryPage({
                   { key: 'registered', header: 'Registered' },
                   { key: 'expires', header: 'Expires' },
                 ]
+              : category.source === 'license'
+                ? [...LICENCE_SEAT_COLUMNS, { key: 'expires', header: 'Expires', secondary: true }]
               : category.source === 'contact' || category.source === 'site' || category.source === 'attachment'
                 ? [{ key: 'tags', header: 'Tags' }]
                 : []
         }
+        documents={
+          category.source === 'attachment' && 'folderTree' in data
+            ? {
+                organizationId,
+                currentFolderId: data.folder?.id ?? null,
+                folders: data.folderTree,
+                upHref: data.folder
+                  ? data.folder.parentId
+                    ? `${base}/documents?folder=${data.folder.parentId}`
+                    : `${base}/documents`
+                  : null,
+              }
+            : undefined
+        }
         // A domain has no username or vault entry for those two columns to
         // show, so they would be a dash on every row; its dates replace them.
-        omitColumns={category.source === 'domain' ? ['secondary', 'extra'] : undefined}
+        // A licence has neither either; its seats take their place.
+        omitColumns={category.source === 'domain' || category.source === 'license' ? ['secondary', 'extra'] : undefined}
       />
+      </DocumentsLayoutSwitch>
     </>
   );
+}
+
+/**
+ * The folders above the one being looked at, each a link to that folder.
+ *
+ * Built from the client's folder tree, which carries ids, rather than from
+ * document_folder_path(), which carries names only and left every folder crumb
+ * as dead text. If the tree is missing an ancestor (one this person can't see),
+ * the trail falls back to names so it still reads right.
+ */
+function folderCrumbs(
+  folder: { id: string; path: string[] },
+  tree: readonly { id: string; name: string; parentId: string | null; isInternalOnly: boolean }[],
+  documentsHref: string,
+): { label: string; href?: string }[] {
+  const ancestors = folderTrail(tree, folder.id).slice(0, -1);
+  if (ancestors.length !== folder.path.length - 1) {
+    return folder.path.slice(0, -1).map((name) => ({ label: name }));
+  }
+  return ancestors.map((f) => ({ label: f.name, href: `${documentsHref}?folder=${f.id}` }));
 }

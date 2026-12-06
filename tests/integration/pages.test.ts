@@ -1928,3 +1928,28 @@ describe('the Domain Tracker grid', () => {
     expect(row!.cells).toEqual({ registered: '2019-03-04', expires: '2027-03-04' });
   });
 });
+
+describe('the Licences grid', () => {
+  it('shows seats used, seats purchased and expiry, and no Address column', async () => {
+    const [licence] = await withTenant(ADMIN, (tx) => tx<{ id: string }[]>`
+      INSERT INTO asset_node (tenant_id, organization_id, node_type, name, created_by, updated_by)
+      VALUES (${IDS.tenant1}::uuid, ${IDS.orgAcme}::uuid, 'license', 'Business Premium', ${IDS.admin1}::uuid, ${IDS.admin1}::uuid)
+      RETURNING id
+    `);
+    await withTenant(ADMIN, (tx) => tx`
+      INSERT INTO license (id, tenant_id, seats_used, seats_purchased, expires_at)
+      VALUES (${licence!.id}::uuid, ${IDS.tenant1}::uuid, 23, 25, '2027-03-01')
+    `);
+
+    const page = await (await import('../../src/app/(app)/organizations/[organizationId]/[category]/page')).default({
+      params: p({ organizationId: IDS.orgAcme, category: 'licenses' }),
+      searchParams: p({}),
+    });
+    const grid = propsOf(page, 'CategoryGrid')!;
+    expect(grid.omitColumns).toEqual(['secondary', 'extra']);
+    expect((grid.extraColumns as { header: string }[]).map((c) => c.header))
+      .toEqual(['Seats used', 'Seats purchased', 'Expires']);
+    const row = (grid.records as { id: string; cells: Record<string, string | null> }[]).find((r) => r.id === licence!.id);
+    expect(row!.cells).toEqual({ seatsUsed: '23', seatsPurchased: '25', expires: '2027-03-01' });
+  });
+});
