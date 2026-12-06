@@ -309,11 +309,19 @@ async function fill(entry: ExtensionEntry, row: HTMLElement): Promise<void> {
   const form = target.result;
   const values: FillValues = {};
   if (form.username && entry.username) values.username = entry.username;
-  if (form.password) {
-    if (!entry.passwordCopyable) {
-      setStatus(entry.hasPassword ? `${entry.name}'s password stays in Helm. Open it there.` : `${entry.name} has no password.`, 'error');
+  // A password the extension may not fill still leaves the username to fill;
+  // the popup then stays open to say why the password box is empty.
+  let held: string | null = null;
+  if (form.password && !entry.passwordCopyable) {
+    held = entry.hasPassword
+      ? `${entry.name}'s password stays in Helm. ${entry.passwordHeldReason ?? 'Open it there.'}`
+      : `${entry.name} has no password.`;
+    if (!values.username) {
+      setStatus(held, 'error');
       return;
     }
+  }
+  if (form.password && entry.passwordCopyable) {
     const result = await revealPassword(entry, row, 'autofill');
     if (!result) return;
     if (!result.ok) {
@@ -347,6 +355,10 @@ async function fill(entry: ExtensionEntry, row: HTMLElement): Promise<void> {
   } catch {}
   if (written === 0) {
     setStatus('The page changed before Helm could fill it. Try again.', 'error');
+    return;
+  }
+  if (held) {
+    setStatus(`Filled the username. ${held}`, 'error');
     return;
   }
   window.close();
@@ -414,7 +426,9 @@ function renderEntry(entry: ExtensionEntry): HTMLElement {
   actions.append(action('open',
     locked ? `${entry.name}'s password is copied from Helm itself; open it there` : `Open ${entry.name} in Helm`,
     async () => openInHelm(entry)));
-  if (locked) meta.append(el('div', { class: 'note' }, 'Password stays in Helm'));
+  if (locked) {
+    meta.append(el('div', { class: 'note', title: entry.passwordHeldReason ?? '' }, 'Password stays in Helm'));
+  }
   return row;
 }
 

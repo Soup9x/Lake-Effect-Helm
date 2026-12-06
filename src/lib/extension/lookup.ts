@@ -52,6 +52,19 @@ interface PersonalRow {
   exact: boolean | null;
 }
 
+/** Why a client credential's password stays in Helm, as the extension tells the person. */
+function heldReason(r: ClientRow, hasPassword: boolean): string | null {
+  if (!hasPassword) return null;
+  if (r.sensitivity === 'critical' || r.sensitivity === 'elevated') {
+    const level = r.sensitivity === 'critical' ? 'Critical' : 'Elevated';
+    return `It is marked ${level} in Helm, and the extension only fills Standard passwords. Copy it from Helm, or set it to Standard there.`;
+  }
+  if (r.requires_step_up) {
+    return 'Helm asks for your password again before showing it, which the extension cannot do. Copy it from Helm, or turn that off there.';
+  }
+  return null;
+}
+
 function clientEntry(r: ClientRow, matched: boolean): ExtensionEntry {
   const hasPassword = r.secret_id !== null && r.sensitivity !== null;
   return {
@@ -66,6 +79,7 @@ function clientEntry(r: ClientRow, matched: boolean): ExtensionEntry {
     hasPassword,
     hasTotp: r.has_totp,
     passwordCopyable: hasPassword && r.sensitivity === 'standard' && r.requires_step_up === false,
+    passwordHeldReason: heldReason(r, hasPassword),
     requiresReason: r.requires_reason === true,
     secretId: hasPassword ? r.secret_id : null,
   };
@@ -84,6 +98,7 @@ function personalEntry(r: PersonalRow, matched: boolean): ExtensionEntry {
     hasPassword: r.has_password,
     hasTotp: r.has_totp,
     passwordCopyable: r.has_password,
+    passwordHeldReason: null,
     requiresReason: false,
     secretId: null,
   };

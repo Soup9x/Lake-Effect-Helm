@@ -67,7 +67,11 @@ async function render(): Promise<void> {
       button.disabled = true;
       void ask<{ ok: boolean; message?: string }>({ kind: 'helm-menu-fill', key: entry.key }).then((result) => {
         button.disabled = false;
+        // One message at a time: a second click replaces the first, rather
+        // than stacking the same sentence above the list again.
+        body.querySelector('.frame-note')?.remove();
         if (!result?.ok) body.prepend(note(result?.message ?? 'Helm could not fill this page.', 'error'));
+        else if (result.message) body.prepend(note(result.message));
       });
     });
     list.append(el('li', {}, button));

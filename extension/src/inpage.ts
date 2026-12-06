@@ -230,14 +230,15 @@ async function menuView(token: string): Promise<MenuView | null> {
         personal: e.kind === 'personal',
         fillable,
         note: e.hasPassword && !e.passwordCopyable
-          ? 'Password stays in Helm'
+          ? 'Username only: password stays in Helm'
           : e.kind === 'client' && e.requiresReason ? 'Needs a reason: use the Helm popup' : null,
       };
     }),
   };
 }
 
-type Outcome = { ok: true } | { ok: false; message: string };
+/** `filled` with a message: part of the form was filled, and the message says what was not. */
+type Outcome = { ok: true; message?: string } | { ok: false; message: string };
 
 /** Fill one login from the menu into the frame it was opened over. */
 async function fillFromMenu(token: string, key: string): Promise<Outcome> {
@@ -258,8 +259,14 @@ async function fillFromMenu(token: string, key: string): Promise<Outcome> {
 
   const values: FillValues = {};
   if (probe.username && entry.username) values.username = entry.username;
-  if (probe.password) {
-    if (!entry.passwordCopyable) return { ok: false, message: `${entry.name}'s password stays in Helm.` };
+  // A password the extension may not fill still leaves the username to fill,
+  // and says why the password box is left empty.
+  let held: string | null = null;
+  if (probe.password && !entry.passwordCopyable) {
+    held = `${entry.name}'s password stays in Helm. ${entry.passwordHeldReason ?? 'Copy it from Helm.'}`;
+    if (!values.username) return { ok: false, message: held };
+  }
+  if (probe.password && entry.passwordCopyable) {
     const revealed = entry.kind === 'client'
       ? await call<{ value: string }>(`/api/secrets/${entry.secretId}/reveal`, { json: { purpose: 'autofill' } })
       : await call<{ value: string }>(`/api/personal/vault/${entry.id}/reveal`, { json: { purpose: 'autofill' } });
@@ -281,6 +288,7 @@ async function fillFromMenu(token: string, key: string): Promise<Outcome> {
   } catch {
     return { ok: false, message: 'The page changed before Helm could fill it.' };
   }
+  if (held) return { ok: true, message: `Filled the username. ${held}` };
   await setMenu(token, null);
   await chrome.tabs.sendMessage(menu.tabId, { kind: 'helm-menu-close' }, { frameId: menu.frameId }).catch(() => {});
   return { ok: true };

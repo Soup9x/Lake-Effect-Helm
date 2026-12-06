@@ -377,6 +377,9 @@ describe('looking up and copying', () => {
       secretId: portal.secretId, hasPassword: true,
     });
     expect(JSON.stringify(result)).not.toContain(PORTAL_PASSWORD);
+    // Why the elevated one is not filled, in words the popup shows.
+    expect(first!.passwordHeldReason).toBeNull();
+    expect(result.entries[1]!.passwordHeldReason).toMatch(/marked Elevated/);
   });
 
   it('matches the person\'s own vault, and nothing for a lookalike or a browser page', async () => {
