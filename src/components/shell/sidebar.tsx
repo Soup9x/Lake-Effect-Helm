@@ -161,11 +161,19 @@ export function Sidebar({
           className="fixed inset-0 top-14 z-30 bg-black/40 md:hidden"
         />
       )}
+    {/*
+      FROM `md` UP THE DRAWER IS STICKY. The page scrolls the window, not
+      <main>, so a plain column scrolled away with the content and a long
+      list left the section links a scroll-back away. Pinned under the
+      14-unit top bar and capped at the viewport height, it stays put and
+      scrolls on its own when the list is taller than the screen.
+    */}
     <aside
       className={cn(
-        'shrink-0 flex-col overflow-y-auto bg-nav-side',
+        'shrink-0 flex-col overflow-y-auto overscroll-contain bg-nav-side',
+        'md:sticky md:top-14 md:h-[calc(100dvh-3.5rem)] md:self-start',
         drawerOpen
-          ? 'fixed bottom-0 left-0 top-14 z-40 flex w-72 max-w-[85vw] shadow-xl md:static md:z-auto md:w-60 md:max-w-none md:shadow-none'
+          ? 'fixed bottom-0 left-0 top-14 z-40 flex w-72 max-w-[85vw] shadow-xl md:z-auto md:w-60 md:max-w-none md:shadow-none'
           : 'hidden md:flex',
         !drawerOpen && (collapsed ? 'w-14' : 'w-60'),
       )}
