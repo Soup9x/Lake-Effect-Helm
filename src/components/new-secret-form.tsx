@@ -1,5 +1,7 @@
 'use client';
 
+import type { CredentialUrl } from '@/lib/credentials/urls';
+import { CredentialUrlsEditor, urlsForRequest } from './credential-urls-editor';
 import { useState } from 'react';
 import { PasswordGenerator } from './password-generator';
 import { useRouter } from 'next/navigation';
@@ -130,7 +132,7 @@ export function NewSecretForm({
    */
   const [credentialType, setCredentialType] = useState('other');
   const [username, setUsername] = useState('');
-  const [url, setUrl] = useState('');
+  const [urls, setUrls] = useState<CredentialUrl[]>([]);
   const [notes, setNotes] = useState('');
   const [totpSeed, setTotpSeed] = useState('');
   const [busy, setBusy] = useState(false);
@@ -145,7 +147,7 @@ export function NewSecretForm({
     setRequiresStepUp(false);
     setCredentialType('other');
     setUsername('');
-    setUrl('');
+    setUrls([]);
     setNotes('');
     setError(null);
     setOpen(false);
@@ -171,7 +173,7 @@ export function NewSecretForm({
         requiresStepUp,
         credentialType,
         ...(username.trim() ? { username: username.trim() } : {}),
-        ...(url.trim() ? { url: url.trim() } : {}),
+        ...(urlsForRequest(urls).length > 0 ? { urls: urlsForRequest(urls) } : {}),
         ...(notes.trim() ? { notes: notes.trim() } : {}),
         // Sent only when filled. The server parses it BEFORE storing anything,
         // so a mistyped seed refuses the whole request rather than leaving a
@@ -358,16 +360,11 @@ export function NewSecretForm({
               />
             </div>
 
-            <div>
-              <Label htmlFor="secret-url">URL</Label>
-              <Input
-                id="secret-url"
-                value={url}
-                onChange={(e) => setUrl(e.target.value)}
-                placeholder="Optional"
-                maxLength={2000}
-              />
-            </div>
+          </div>
+
+          <div>
+            <Label htmlFor="secret-url-0">Websites</Label>
+            <CredentialUrlsEditor value={urls} onChange={setUrls} idPrefix="secret-url" />
           </div>
 
           <div>

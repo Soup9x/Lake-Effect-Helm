@@ -47,6 +47,8 @@ export interface AssetRow {
 export interface CredentialRow {
   node_id: string; name: string; credential_type: string; username: string | null;
   url: string | null; secret_id: string | null; sensitivity: string | null;
+  /** 1390: every website, each { uri, match }. */
+  urls: unknown;
   requires_reason: boolean; requires_step_up: boolean; is_break_glass: boolean;
   strength_score: number | null; tags: string[];
   /* Both maintained inside helm.reveal_secret(), immediately after it writes
@@ -129,7 +131,7 @@ export function listAssets(tx: HelmTx, organizationId: string): Promise<AssetRow
 export function listCredentials(tx: HelmTx, organizationId: string): Promise<CredentialRow[]> {
   return tx<CredentialRow[]>`
         SELECT n.id AS node_id, n.name, n.tags, n.notes, n.criticality,
-               c.credential_type::text, c.username::text, c.url,
+               c.credential_type::text, c.username::text, c.url, c.urls,
                c.secret_id::text, c.is_break_glass,
                c.totp_secret_id IS NOT NULL AS has_totp,
                m.label AS secret_label,

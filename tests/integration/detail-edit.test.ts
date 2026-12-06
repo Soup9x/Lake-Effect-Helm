@@ -174,6 +174,21 @@ describe('the boundary', () => {
     `);
     expect(row).toEqual({ username: 'helmadmin', url: 'ssh://acme-helm01', credential_type: 'root' });
 
+    // 1390: every website with its rule; `url` follows the first.
+    const websites = [
+      { uri: 'https://portal.acme.test', match: 'base_domain' },
+      { uri: 'https://acme.test/admin', match: 'starts_with' },
+    ];
+    expect((await patch(cred!.id, { urls: [...websites, { uri: '  ', match: 'host' }] })).status).toBe(200);
+    const [after] = await su((sql) => sql<{ url: string; urls: unknown }[]>`
+      SELECT url, urls FROM credential WHERE id = ${cred!.id}::uuid`);
+    expect(after).toEqual({ url: 'https://portal.acme.test', urls: websites });
+    expect((await read(await patch(cred!.id, { urls: [{ uri: '([', match: 'regex' }] }))).status).toBe(400);
+    expect((await patch(cred!.id, { urls: [] })).status).toBe(200);
+    const [cleared] = await su((sql) => sql<{ url: string | null; urls: unknown }[]>`
+      SELECT url, urls FROM credential WHERE id = ${cred!.id}::uuid`);
+    expect(cleared).toEqual({ url: null, urls: [] });
+
     expect((await read(await patch(cred!.id, { secret_id: IDS.firewall }))).message).toMatch(/not a field/);
     expect((await read(await patch(cred!.id, { totp_secret_id: IDS.firewall }))).message).toMatch(/not a field/);
     expect((await read(await patch(cred!.id, { credential_type: 'superuser' }))).status).toBe(400);

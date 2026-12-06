@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { credentialUrlsSchema } from '@/lib/credentials/urls';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 
@@ -41,6 +42,8 @@ const patchSchema = z
     name: z.string().trim().min(1).max(200).optional(),
     username: z.string().trim().max(200).nullable().optional(),
     url: z.string().trim().max(2000).nullable().optional(),
+    /** Every website with its match rule (1390); replaces the list, and `url` follows its first. */
+    urls: credentialUrlsSchema.optional(),
     notes: z.string().trim().max(4000).nullable().optional(),
     credentialType: z
       .enum([
@@ -150,6 +153,7 @@ export const PATCH = tenantRoute(
       body.name !== undefined ||
       body.username !== undefined ||
       body.url !== undefined ||
+      body.urls !== undefined ||
       body.notes !== undefined ||
       body.credentialType !== undefined ||
       body.criticality !== undefined ||
@@ -170,7 +174,8 @@ export const PATCH = tenantRoute(
       await tx`
         UPDATE credential SET
           username        = ${body.username === undefined ? tx`username` : body.username},
-          url             = ${body.url === undefined ? tx`url` : body.url},
+          url             = ${body.urls !== undefined ? (body.urls[0]?.uri ?? null) : body.url === undefined ? tx`url` : body.url},
+          urls            = ${body.urls === undefined ? tx`urls` : tx`${tx.json(body.urls as never)}::jsonb`},
           credential_type = COALESCE(${body.credentialType ?? null}::credential_type, credential_type),
           is_break_glass  = COALESCE(${body.isBreakGlass ?? null}, is_break_glass)
         WHERE id = ${existing.node_id}::uuid

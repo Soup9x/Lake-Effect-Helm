@@ -386,6 +386,47 @@ describe('looking up and copying', () => {
     expect((await lookup('chrome://newtab/')).entries).toEqual([]);
   });
 
+  it('matches every website a credential lists, each by its own rule (1390)', async () => {
+    // Existing single URLs became the first website, matched by base domain.
+    const [before] = await su((sql) => sql<{ urls: unknown }[]>`
+      SELECT urls FROM credential WHERE id = ${portal.credentialId}::uuid`);
+    expect(before!.urls).toEqual([{ uri: 'https://portal.acme-corp.test/login', match: 'base_domain' }]);
+
+    await su((sql) => sql`
+      UPDATE credential SET urls = ${sql.json([
+        { uri: 'https://portal.acme-corp.test/login', match: 'base_domain' },
+        { uri: 'https://billing.vendor.example/acme', match: 'starts_with' },
+        { uri: 'https://status.vendor.example/', match: 'host' },
+        { uri: '^https://[a-z]+\\.helpdesk\\.example/tickets', match: 'regex' },
+        { uri: 'https://old.vendor.example', match: 'never' },
+      ] as never)}::jsonb
+      WHERE id = ${portal.credentialId}::uuid`);
+    try {
+      const names = async (url: string) => (await lookup(url)).entries.map((e) => [e.name, e.match]);
+      expect(await names('https://billing.vendor.example/acme/invoices')).toEqual([['Acme portal', 'host']]);
+      expect(await names('https://billing.vendor.example/other')).toEqual([]);
+      expect(await names('https://status.vendor.example/incidents')).toEqual([['Acme portal', 'host']]);
+      expect(await names('https://api.status.vendor.example/')).toEqual([]);
+      expect(await names('https://north.helpdesk.example/tickets/42')).toEqual([['Acme portal', 'host']]);
+      expect(await names('https://north.helpdesk.example/admin')).toEqual([]);
+      expect(await names('https://old.vendor.example/')).toEqual([]);
+      // `url` follows the first website.
+      const [row] = await su((sql) => sql<{ url: string }[]>`
+        SELECT url FROM credential WHERE id = ${portal.credentialId}::uuid`);
+      expect(row!.url).toBe('https://portal.acme-corp.test/login');
+    } finally {
+      await su((sql) => sql`
+        UPDATE credential SET urls = ${sql.json([{ uri: 'https://portal.acme-corp.test/login', match: 'base_domain' }] as never)}::jsonb
+        WHERE id = ${portal.credentialId}::uuid`);
+    }
+  });
+
+  it('refuses a websites list of the wrong shape', async () => {
+    await expect(su((sql) => sql`
+      UPDATE credential SET urls = ${sql.json([{ uri: 'https://x.example', match: 'wildcard' }] as never)}::jsonb
+      WHERE id = ${portal.credentialId}::uuid`)).rejects.toThrow(/credential_urls_shape/);
+  });
+
   it('searches by name, username, client and URL', async () => {
     const response = await searchRoute(signed(device, token, '/api/extension/search', 'POST', { q: 'helpdesk@' }));
     const { entries } = await json<{ entries: ExtensionEntry[] }>(response);

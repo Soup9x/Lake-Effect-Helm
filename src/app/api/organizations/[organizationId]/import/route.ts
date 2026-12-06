@@ -3,6 +3,7 @@ import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
 import { parseCsv, CSV_MAX_BYTES, CSV_MAX_ROWS } from '@/lib/import/csv';
+import { parseUrlLines } from '@/lib/credentials/urls';
 import { asBoolean, importSpecFor, mapRow, type ImportSpec } from '@/lib/import/specs';
 import { categoryBySlug } from '@/lib/nav/org-categories';
 import { parseTotpEnrolment, TotpEnrolmentError } from '@/lib/secrets/totp-enrolment';
@@ -267,6 +268,8 @@ export const POST = tenantRoute(
             ${identity.actorId}::uuid, ${identity.actorId}::uuid)
         `;
       } else if (spec.slug === 'passwords') {
+        // Every website, one per line (1390): src/lib/credentials/urls.ts.
+        const urls = parseUrlLines(values.url ?? '');
         /*
          * The same two writes POST /api/secrets makes, in the same order and the
          * same transaction: the secret, then the credential node that points at
@@ -310,11 +313,12 @@ export const POST = tenantRoute(
 
         await tx`
           INSERT INTO credential (
-            id, tenant_id, node_type, credential_type, username, url, secret_id,
+            id, tenant_id, node_type, credential_type, username, url, urls, secret_id,
             totp_secret_id, totp_algorithm, totp_digits, totp_period_seconds)
           VALUES (
             ${node!.id}::uuid, helm.require_tenant_id(), 'credential', 'other'::credential_type,
-            ${values.username || null}, ${values.url || null}, ${created.secretId}::uuid,
+            ${values.username || null}, ${urls[0]?.uri ?? null}, ${tx.json(urls as never)}::jsonb,
+            ${created.secretId}::uuid,
             ${totpSecretId}::uuid, ${algorithm}, ${digits}, ${period})
         `;
       } else {

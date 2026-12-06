@@ -9,6 +9,7 @@
 import { ApiError } from '../api/errors';
 import type { HelmTx } from '../db/client';
 import type { DetailField } from './detail-fields';
+import { credentialUrlsSchema } from '../credentials/urls';
 
 /**
  * The request's JSON to what the cast expects: '' and undefined clear, lists
@@ -16,6 +17,16 @@ import type { DetailField } from './detail-fields';
  * from a form. Anything else goes to the database as text for IT to judge.
  */
 export function coerceDetail(field: DetailField, raw: unknown): unknown {
+  // A website list is NOT NULL and clears to an empty list; sent as JSON text
+  // for the column's `text::jsonb` cast, after the shared schema has trimmed
+  // it, dropped blank rows and refused a regex that will not compile.
+  if (field.kind === 'url_list') {
+    const parsed = credentialUrlsSchema.safeParse(raw ?? []);
+    if (!parsed.success) {
+      throw ApiError.invalid(parsed.error.issues[0]?.message ?? `${field.label} is not a list of websites`, { fields: [field.key] });
+    }
+    return JSON.stringify(parsed.data);
+  }
   if (raw === null || raw === undefined || raw === '') return null;
   switch (field.kind) {
     case 'boolean':

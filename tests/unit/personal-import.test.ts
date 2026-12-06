@@ -16,8 +16,8 @@ describe('CSV exports', () => {
     expect(parsed.format).toBe('Bitwarden CSV');
     expect(parsed.skipped).toBe(1);
     expect(parsed.entries).toEqual([{
-      name: 'My bank', url: 'https://bank.example', username: 'me@example.test',
-      password: 'pa,ss"word', totp: 'JBSWY3DPEHPK3PXP', notes: 'line one\nline two',
+      name: 'My bank', url: 'https://bank.example', urls: [{ uri: 'https://bank.example', match: 'base_domain' }],
+      username: 'me@example.test', password: 'pa,ss"word', totp: 'JBSWY3DPEHPK3PXP', notes: 'line one\nline two',
     }]);
   });
 
@@ -48,7 +48,7 @@ describe('CSV exports', () => {
 
   it('reads the template the import dialog offers', () => {
     expect(parseVaultImport('name,url,username,password,totp,notes\nRouter,https://10.0.0.1,admin,pw,,closet').entries[0])
-      .toEqual({ name: 'Router', url: 'https://10.0.0.1', username: 'admin', password: 'pw', totp: null, notes: 'closet' });
+      .toEqual({ name: 'Router', url: 'https://10.0.0.1', urls: [{ uri: 'https://10.0.0.1', match: 'base_domain' }], username: 'admin', password: 'pw', totp: null, notes: 'closet' });
   });
 
   it('reads a semicolon-separated export', () => {
@@ -75,7 +75,7 @@ describe('Bitwarden JSON', () => {
     expect(parsed).toEqual({
       format: 'Bitwarden JSON',
       skipped: 2,
-      entries: [{ name: 'GitHub', username: 'octo', url: 'https://github.com', password: 'pw', totp: null, notes: null }],
+      entries: [{ name: 'GitHub', username: 'octo', url: 'https://github.com', urls: [{ uri: 'https://github.com', match: 'base_domain' }], password: 'pw', totp: null, notes: null }],
     });
   });
 

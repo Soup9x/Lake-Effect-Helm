@@ -18,10 +18,14 @@
  * or password at all.
  */
 
+import { encodeUrlLines, fromBitwardenMatch, parseUrlLines, type CredentialUrl } from '../credentials/urls';
+
 export interface ImportedEntry {
   name: string;
   username: string | null;
   url: string | null;
+  /** Every website, with its match rule (1390). `url` is the first. */
+  urls: CredentialUrl[];
   password: string | null;
   /** An otpauth:// URI or a base32 seed, exactly as exported. */
   totp: string | null;
@@ -105,7 +109,7 @@ function parseCsvExport(text: string): ParsedImport {
 
     const entry = toEntry({
       name: cell('name'),
-      url: firstUrl(cell('url')),
+      url: cell('url'),
       username: cell('username'),
       password: cell('password'),
       totp: cell('totp'),
@@ -170,7 +174,7 @@ interface BitwardenItem {
     username?: string | null;
     password?: string | null;
     totp?: string | null;
-    uris?: { uri?: string | null }[] | null;
+    uris?: { uri?: string | null; match?: number | null }[] | null;
   } | null;
 }
 
@@ -200,7 +204,8 @@ function parseBitwardenJson(text: string): ParsedImport {
     const login = raw.login ?? {};
     const entry = toEntry({
       name: raw.name ?? '',
-      url: (login.uris ?? []).map((u) => u?.uri ?? '').find((u) => u.trim() !== '') ?? '',
+      url: encodeUrlLines((login.uris ?? []).flatMap((u) =>
+        (u?.uri ?? '').trim() !== '' ? [{ uri: u!.uri!.trim(), match: fromBitwardenMatch(u!.match) }] : [])),
       username: login.username ?? '',
       password: login.password ?? '',
       totp: login.totp ?? '',
@@ -214,11 +219,6 @@ function parseBitwardenJson(text: string): ParsedImport {
 // ---------------------------------------------------------------------------
 // Shared
 // ---------------------------------------------------------------------------
-
-/** One of several URLs some exports pack into a cell ("a.com, b.com" or one per line). */
-function firstUrl(cell: string): string {
-  return cell.split(/[\r\n,]+/).map((u) => u.trim()).find(Boolean) ?? '';
-}
 
 function hostOf(url: string): string | null {
   try {
@@ -235,17 +235,20 @@ const orNull = (value: string) => (value.trim() === '' ? null : value.trim());
 function toEntry(raw: {
   name: string; url: string; username: string; password: string; totp: string; notes: string;
 }): ImportedEntry | null {
-  const url = orNull(raw.url);
+  const urls = parseUrlLines(raw.url);
+  const url = urls[0]?.uri ?? null;
   const username = orNull(raw.username);
   // A password is kept exactly as exported: leading spaces can be part of one.
   const password = raw.password === '' ? null : raw.password;
   // Firefox exports have no name column; the site is the natural one.
-  const name = orNull(raw.name) ?? (url ? hostOf(url) : null) ?? username;
+  const plain = urls.find((u) => u.match !== 'regex')?.uri;
+  const name = orNull(raw.name) ?? (plain ? hostOf(plain) : null) ?? username;
   if (!name && !password) return null;
   return {
     name: clip(name ?? 'Imported login', LIMITS.name),
     username: username ? clip(username, LIMITS.username) : null,
     url: url ? clip(url, LIMITS.url) : null,
+    urls,
     password: password ? clip(password, LIMITS.password) : null,
     totp: orNull(raw.totp) ? clip(raw.totp.trim(), LIMITS.totp) : null,
     notes: orNull(raw.notes) ? clip(raw.notes.trim(), LIMITS.notes) : null,

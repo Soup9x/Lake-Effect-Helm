@@ -32,6 +32,7 @@
  * stored in the clear and a hidden field is, as often as not, a second secret.
  * The count is shown so somebody can copy the ones that matter by hand.
  */
+import { encodeUrlLines, fromBitwardenMatch, parseUrlLines } from '../credentials/urls';
 import { parseCsv } from '../personal/import';
 
 /** What a column can be mapped to. The keys are the route's field keys. */
@@ -306,7 +307,9 @@ function readBitwarden(root: Record<string, unknown>): PasswordTable {
       name: str(raw.name),
       username: str(login.username),
       password: str(login.password),
-      url: uris.map((u) => (isObject(u) ? str(u.uri) : '')).find((u) => u.trim() !== '') ?? '',
+      // Every website, with Bitwarden's match rule where it set one (1390).
+      url: encodeUrlLines(uris.flatMap((u) =>
+        isObject(u) && str(u.uri).trim() !== '' ? [{ uri: str(u.uri).trim(), match: fromBitwardenMatch(u.match) }] : [])),
       totp: str(login.totp),
       notes: str(raw.notes),
       folder: names.get(str(raw.folderId)) ?? names.get(str(collectionIds[0])) ?? '',
@@ -421,7 +424,7 @@ function readProton(root: Record<string, unknown>): PasswordTable {
         name: str(metadata.name),
         username: str(content.itemUsername) || str(content.username) || str(content.itemEmail),
         password: str(content.password),
-        url: urls.map(str).find(Boolean) ?? '',
+        url: urls.map(str).filter(Boolean).join('\n'),
         totp: str(content.totpUri),
         notes: str(metadata.note),
         folder: str(vault.name),
@@ -558,11 +561,13 @@ export function mapPasswordRows(
       mapped[target.key] = target.key === 'password' ? cell : cell.trim();
     }
     if (Object.values(mapped).every((v) => v === '' || v === undefined)) continue;
+    // Every website, one per line (1390); the route reads them back with parseUrlLines.
+    const urls = parseUrlLines(mapped.url ?? '');
     if (!mapped.name) {
-      const url = (mapped.url ?? '').split(/[\r\n,]+/)[0]!.trim();
-      mapped.name = (url ? hostOf(url) : '') || mapped.username || '';
+      const first = urls.find((u) => u.match !== 'regex')?.uri ?? '';
+      mapped.name = (first ? hostOf(first) : '') || mapped.username || '';
     }
-    if (mapped.url) mapped.url = mapped.url.split(/[\r\n,]+/).map((u) => u.trim()).find(Boolean) ?? '';
+    if (mapped.url !== undefined) mapped.url = encodeUrlLines(urls);
     out.push(mapped);
   }
   return out;

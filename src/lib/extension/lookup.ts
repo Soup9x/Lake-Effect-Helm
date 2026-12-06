@@ -8,8 +8,9 @@
  * Nothing here decrypts: the popup reveals one value at a time, through the
  * same audited routes the web interface uses.
  *
- * MATCHING. A client credential matches a site by its URL field — the host of
- * whatever was typed there, by helm.url_host() — and by any credential_domain
+ * MATCHING. A client credential matches a site by its websites (1390), each
+ * by its own rule (src/lib/credentials/urls.ts: base domain, host, starts
+ * with, exact, regular expression, never), and by any credential_domain
  * rule written for it (0070), whatever that rule says about autofill, because
  * a lookup fills nothing. A credential naming this exact host is a 'host'
  * match and listed first; one naming another host under the same registrable
@@ -20,6 +21,7 @@
  * whose `_` would match any character.
  */
 import type { HelmTx } from '../db/client';
+import { matchUris, readCredentialUrls, type PageForMatch } from '../credentials/urls';
 import type { Site } from './site';
 import type { ExtensionEntry } from './types';
 
@@ -87,26 +89,32 @@ function personalEntry(r: PersonalRow, matched: boolean): ExtensionEntry {
   };
 }
 
+/**
+ * Rows the database hands over as possible matches: any website whose host is
+ * this host or under this registrable domain (whatever its rule), and every
+ * regular-expression website, which only the page address can decide. The
+ * rules themselves are applied by matchUris() below, so the wider net here is
+ * deliberate; CANDIDATES bounds it.
+ */
+const CANDIDATES = 400;
+
 /** The credentials for one site, client ones first, then the person's own. */
 export async function matchSite(tx: HelmTx, site: Site): Promise<ExtensionEntry[]> {
   const { host } = site;
   const domain = site.registrableDomain;
+  const page: PageForMatch = site;
 
-  const clients = await tx<ClientRow[]>`
+  const clients = await tx<(ClientRow & { urls: unknown; rule: boolean })[]>`
     SELECT n.id, n.name, n.organization_id, o.name AS organization_name,
-           c.username, c.url, c.secret_id, c.totp_secret_id IS NOT NULL AS has_totp,
-           s.sensitivity, s.requires_step_up, s.requires_reason, m.exact
+           c.username, c.url, c.urls, c.secret_id, c.totp_secret_id IS NOT NULL AS has_totp,
+           s.sensitivity, s.requires_step_up, s.requires_reason, m.rule, NULL::boolean AS exact
     FROM credential c
     JOIN asset_node n   ON n.id = c.id
     JOIN organization o ON o.id = n.organization_id
     LEFT JOIN secret s  ON s.id = c.secret_id AND s.deleted_at IS NULL
     CROSS JOIN LATERAL (
-      SELECT helm.url_host(c.url) AS url_host
-    ) u
-    CROSS JOIN LATERAL (
       SELECT
-        coalesce(u.url_host = ${host}, false)
-        OR EXISTS (
+        EXISTS (
           SELECT 1 FROM credential_domain cd
           WHERE cd.credential_id = c.id
             AND (
@@ -115,35 +123,64 @@ export async function matchSite(tx: HelmTx, site: Site): Promise<ExtensionEntry[
                   AND (cd.host = ${host} OR right(${host}, length(cd.host) + 1) = '.' || cd.host))
               OR (cd.match_type = 'registrable_domain' AND cd.host = ${domain})
             )
-        ) AS exact,
-        coalesce(
-          u.url_host = ${domain} OR right(u.url_host, length(${domain}) + 1) = '.' || ${domain},
-          false
-        ) AS same_site
+        ) AS rule,
+        EXISTS (
+          SELECT 1
+          FROM jsonb_array_elements(c.urls) e
+          CROSS JOIN LATERAL (SELECT helm.url_host(e ->> 'uri') AS h) eh
+          WHERE e ->> 'match' <> 'never'
+            AND (
+              e ->> 'match' = 'regex'
+              OR eh.h = ${host}
+              OR coalesce(eh.h = ${domain} OR right(eh.h, length(${domain}) + 1) = '.' || ${domain}, false)
+            )
+        ) AS candidate
     ) m
     WHERE n.archived_at IS NULL
-      AND (m.exact OR m.same_site)
-    ORDER BY m.exact DESC, lower(o.name), lower(n.name), n.id
-    LIMIT ${LIMIT}
+      AND (m.rule OR m.candidate)
+    ORDER BY lower(o.name), lower(n.name), n.id
+    LIMIT ${CANDIDATES}
   `;
 
-  const personal = await tx<PersonalRow[]>`
-    SELECT p.id, p.name, p.username, p.url, p.has_password, p.has_totp, m.exact
+  const personal = await tx<(PersonalRow & { urls: unknown })[]>`
+    SELECT p.id, p.name, p.username, p.url, p.urls, p.has_password, p.has_totp, NULL::boolean AS exact
     FROM personal_credential p
-    CROSS JOIN LATERAL (SELECT helm.url_host(p.url) AS url_host) u
-    CROSS JOIN LATERAL (
-      SELECT coalesce(u.url_host = ${host}, false) AS exact,
-             coalesce(
-               u.url_host = ${domain} OR right(u.url_host, length(${domain}) + 1) = '.' || ${domain},
-               false
-             ) AS same_site
-    ) m
-    WHERE m.exact OR m.same_site
-    ORDER BY m.exact DESC, lower(p.name), p.id
-    LIMIT ${LIMIT}
+    WHERE EXISTS (
+      SELECT 1
+      FROM jsonb_array_elements(p.urls) e
+      CROSS JOIN LATERAL (SELECT helm.url_host(e ->> 'uri') AS h) eh
+      WHERE e ->> 'match' <> 'never'
+        AND (
+          e ->> 'match' = 'regex'
+          OR eh.h = ${host}
+          OR coalesce(eh.h = ${domain} OR right(eh.h, length(${domain}) + 1) = '.' || ${domain}, false)
+        )
+    )
+    ORDER BY lower(p.name), p.id
+    LIMIT ${CANDIDATES}
   `;
 
-  return [...clients.map((r) => clientEntry(r, true)), ...personal.map((r) => personalEntry(r, true))];
+  // Exact-host matches first, then same-site ones; the SQL order within each.
+  const ranked = <T extends { exact: boolean | null }>(rows: T[]): T[] =>
+    [...rows.filter((r) => r.exact), ...rows.filter((r) => !r.exact)].slice(0, LIMIT);
+
+  const clientMatches = ranked(
+    clients.flatMap((r) => {
+      const how = r.rule ? 'host' : matchUris(readCredentialUrls(r.urls, r.url), page);
+      return how ? [{ ...r, exact: how === 'host' }] : [];
+    }),
+  );
+  const personalMatches = ranked(
+    personal.flatMap((r) => {
+      const how = matchUris(readCredentialUrls(r.urls, r.url), page);
+      return how ? [{ ...r, exact: how === 'host' }] : [];
+    }),
+  );
+
+  return [
+    ...clientMatches.map((r) => clientEntry(r, true)),
+    ...personalMatches.map((r) => personalEntry(r, true)),
+  ];
 }
 
 /** `%` and `_` are literal in what a person types. */
@@ -180,7 +217,7 @@ export async function search(tx: HelmTx, q: string): Promise<ExtensionEntry[]> {
     CROSS JOIN LATERAL (
       SELECT
         n.name ILIKE ${pattern} OR c.username ILIKE ${pattern}
-          OR o.name ILIKE ${pattern} OR c.url ILIKE ${pattern} AS substring,
+          OR o.name ILIKE ${pattern} OR c.urls::text ILIKE ${pattern} AS substring,
         CASE WHEN ${fuzzy}
           THEN greatest(extensions.word_similarity(${q}, n.name),
                         extensions.word_similarity(${q}, o.name))
@@ -198,7 +235,7 @@ export async function search(tx: HelmTx, q: string): Promise<ExtensionEntry[]> {
     FROM personal_credential p
     CROSS JOIN LATERAL (
       SELECT
-        p.name ILIKE ${pattern} OR p.username ILIKE ${pattern} OR p.url ILIKE ${pattern} AS substring,
+        p.name ILIKE ${pattern} OR p.username ILIKE ${pattern} OR p.urls::text ILIKE ${pattern} AS substring,
         CASE WHEN ${fuzzy} THEN extensions.word_similarity(${q}, p.name) ELSE 0 END AS closeness
     ) m
     WHERE m.substring OR m.closeness >= ${FUZZY}

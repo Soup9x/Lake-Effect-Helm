@@ -15,6 +15,10 @@ export interface Site {
   host: string;
   /** `acme.com`; null for an IP address, `localhost` or a bare intranet name. */
   registrableDomain: string | null;
+  /** The whole address, as `new URL().href` normalised it, for path-based website rules (1390). */
+  href: string;
+  /** Host name and port, as URL.host gives it. */
+  hostWithPort: string;
 }
 
 export function siteOf(raw: string): Site | null {
@@ -28,5 +32,10 @@ export function siteOf(raw: string): Site | null {
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (!host) return null;
   const domain = getDomain(host, { allowPrivateDomains: true });
-  return { host, registrableDomain: domain && domain !== '' ? domain.toLowerCase() : null };
+  return {
+    host,
+    registrableDomain: domain && domain !== '' ? domain.toLowerCase() : null,
+    href: url.href,
+    hostWithPort: url.host.toLowerCase(),
+  };
 }

@@ -1,9 +1,12 @@
 'use client';
 
+import { DEFAULT_URL_MATCH, URL_MATCH_LABELS, type CredentialUrl } from '@/lib/credentials/urls';
+import { CredentialUrlsEditor, urlsForRequest } from './credential-urls-editor';
 import { useRef, useState } from 'react';
 import { useRouter } from 'next/navigation';
 import { Check, ExternalLink, FileUp, KeyRound, Loader2, Plus, SlidersHorizontal, Trash2, Upload } from 'lucide-react';
 import { Button } from './ui/button';
+import { Badge } from './ui/badge';
 import { FieldHint, Input, Label, Textarea } from './ui/field';
 import { Modal } from './ui/modal';
 import { CopyValueButton } from './copy-value-button';
@@ -232,7 +235,6 @@ export function EditVaultEntryButton({ entry }: { entry: VaultEntry }) {
 /** The login rows: what the entry is opened to copy. Notes have their own card. */
 export function VaultLoginRows({ entry }: { entry: VaultEntry }) {
   const base = `/api/personal/vault/${entry.id}`;
-  const website = entry.url && /^https?:\/\//i.test(entry.url) ? entry.url : null;
   return (
     <FieldList>
       {entry.username && (
@@ -260,25 +262,36 @@ export function VaultLoginRows({ entry }: { entry: VaultEntry }) {
           <TotpPanel nodeId={entry.id} canReveal codePath={`${base}/code`} />
         </FieldRow>
       )}
-      {entry.url && (
-        <FieldRow label="Website">
-          <FieldLine
-            actions={
-              <>
-                {website && (
-                  <a href={website} target="_blank" rel="noopener noreferrer" className={iconActionClass}
-                     title="Open in a new tab" aria-label="Open website">
-                    <ExternalLink aria-hidden />
-                  </a>
-                )}
-                <CopyValueButton value={entry.url} label="Copy website" size="md" />
-              </>
-            }
+      {entry.urls.map((site, i) => {
+        const website = site.match !== 'regex' && /^https?:\/\//i.test(site.uri) ? site.uri : null;
+        return (
+          <FieldRow
+            key={`${i}-${site.uri}`}
+            label={entry.urls.length === 1 ? 'Website' : `Website ${i + 1}`}
+            meta={site.match === DEFAULT_URL_MATCH ? undefined : (
+              <Badge tone={site.match === 'never' ? 'neutral' : 'info'} title={URL_MATCH_LABELS[site.match].hint}>
+                {URL_MATCH_LABELS[site.match].label}
+              </Badge>
+            )}
           >
-            {entry.url}
-          </FieldLine>
-        </FieldRow>
-      )}
+            <FieldLine
+              actions={
+                <>
+                  {website && (
+                    <a href={website} target="_blank" rel="noopener noreferrer" className={iconActionClass}
+                       title="Open in a new tab" aria-label={`Open website ${i + 1}`}>
+                      <ExternalLink aria-hidden />
+                    </a>
+                  )}
+                  <CopyValueButton value={site.uri} label="Copy website" size="md" />
+                </>
+              }
+            >
+              <span className={site.match === 'regex' ? 'font-mono text-xs' : undefined}>{site.uri}</span>
+            </FieldLine>
+          </FieldRow>
+        );
+      })}
     </FieldList>
   );
 }
@@ -292,7 +305,7 @@ function EntryDialog({ entry, onClose }: { entry: VaultEntry | null; onClose: ()
   const router = useRouter();
   const [name, setName] = useState(entry?.name ?? '');
   const [username, setUsername] = useState(entry?.username ?? '');
-  const [url, setUrl] = useState(entry?.url ?? '');
+  const [urls, setUrls] = useState<CredentialUrl[]>(entry?.urls ?? []);
   const [notes, setNotes] = useState(entry?.notes ?? '');
   const [password, setPassword] = useState('');
   const [removePassword, setRemovePassword] = useState(false);
@@ -310,7 +323,7 @@ function EntryDialog({ entry, onClose }: { entry: VaultEntry | null; onClose: ()
       const body = {
         name: name.trim(),
         username: username.trim() || null,
-        url: url.trim() || null,
+        urls: urlsForRequest(urls),
         ...(entry ? {} : { notes: notes.trim() || null }),
         ...(removePassword ? { password: null } : password ? { password } : {}),
         ...(removeTotp ? { totp: null } : totp.trim() ? { totp: totp.trim() } : {}),
@@ -398,9 +411,8 @@ function EntryDialog({ entry, onClose }: { entry: VaultEntry | null; onClose: ()
             )}
           </div>
           <div className="space-y-1.5 sm:col-span-2">
-            <Label htmlFor="vault-url">Website</Label>
-            <Input id="vault-url" value={url} onChange={(e) => setUrl(e.target.value)} maxLength={2048}
-                   placeholder="https://" />
+            <Label htmlFor="vault-url-0">Websites</Label>
+            <CredentialUrlsEditor value={urls} onChange={setUrls} idPrefix="vault-url" />
           </div>
           <div className="space-y-1.5 sm:col-span-2">
             <Label htmlFor="vault-totp">One-time code</Label>

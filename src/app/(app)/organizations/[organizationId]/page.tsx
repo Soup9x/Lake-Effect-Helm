@@ -12,6 +12,7 @@ import { SiteForm } from '@/components/site-form';
 import { siteValuesFrom } from '@/lib/sites/values';
 import { siteAddress } from '@/lib/sites/address';
 import { CredentialEditForm } from '@/components/credential-edit-form';
+import { readCredentialUrls } from '@/lib/credentials/urls';
 import { InlineRename } from '@/components/inline-rename';
 import { RelationshipPicker } from '@/components/relationship-picker';
 import { TagEditor } from '@/components/tag-editor';
@@ -640,7 +641,8 @@ export default async function OrganizationPage({
             rows={credentials.map((credential) => ({
               id: credential.node_id,
               label: credential.name,
-              search: [credential.name, credential.username, credential.url,
+              search: [credential.name, credential.username,
+                       ...readCredentialUrls(credential.urls, credential.url).map((u) => u.uri),
                        credential.credential_type, credential.secret_label,
                        ...credential.tags]
                 .filter(Boolean).join(' ').toLowerCase(),
@@ -708,6 +710,7 @@ export default async function OrganizationPage({
                   nodeId={credential.node_id}
                   tags={credential.tags}
                   hasTotp={credential.has_totp}
+                  urls={readCredentialUrls(credential.urls, credential.url)}
                   canEdit={canWrite && credential.secret_id !== null}
                   values={{
                     label: credential.secret_label ?? credential.name,
