@@ -28,7 +28,8 @@ export const PUT = tenantRoute(
       return result.data;
     });
     return setTenantDashboardDefault(
-      tx, { widgets: body.widgets, wide: body.wide ?? [] }, identity.actorId,
+      tx, { widgets: body.widgets, wide: body.wide ?? [], placement: body.placement ?? {} },
+      identity.actorId,
     );
   },
   { permissions: ['tenant:write'] },

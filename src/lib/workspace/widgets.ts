@@ -123,10 +123,56 @@ export const DEFAULT_WIDE: readonly WidgetKey[] = [
   'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats',
 ];
 
+/**
+ * Where a widget sits (1420).
+ *
+ * `left` and `right` are the two columns of a band; each column stacks its own
+ * widgets top to bottom, so a tall widget on one side can sit beside several
+ * short ones instead of beside one short one and a gap. `full` spans the row
+ * and ends the band above it.
+ */
+export const COLUMNS = ['left', 'right', 'full'] as const;
+export type WidgetColumn = (typeof COLUMNS)[number];
+
+/**
+ * How tall a widget may grow before it scrolls inside itself (1420). `auto`
+ * fits its content, as every widget did before 1420.
+ */
+export const HEIGHTS = ['auto', 'small', 'medium', 'large'] as const;
+export type WidgetHeight = (typeof HEIGHTS)[number];
+
+/** The most a widget of each height may take, in rem. */
+export const HEIGHT_REM: Record<Exclude<WidgetHeight, 'auto'>, number> = {
+  small: 16,
+  medium: 26,
+  large: 40,
+};
+
+export const HEIGHT_LABEL: Record<WidgetHeight, string> = {
+  auto: 'Fit',
+  small: 'S',
+  medium: 'M',
+  large: 'L',
+};
+
+export interface WidgetPlacement {
+  col: WidgetColumn;
+  height: WidgetHeight;
+}
+
+export type Placement = Partial<Record<WidgetKey, WidgetPlacement>>;
+
 export interface DashboardLayout {
   widgets: WidgetKey[];
-  /** The widgets on this layout that span the whole row. */
+  /**
+   * The widgets on this layout that span the whole row. Since 1420 this is
+   * derived from `placement` (every widget whose column is `full`) and kept
+   * only so a layout saved before 1420, and an older client, still read the
+   * same.
+   */
   wide: WidgetKey[];
+  /** Column and height of every widget on the layout (1420). */
+  placement: Placement;
 }
 
 /**
@@ -158,7 +204,125 @@ export const DEFAULT_LAYOUT: WidgetKey[] = [
 
 /** The built-in starting point, before any administrator has set one. */
 export function builtInLayout(): DashboardLayout {
-  return { widgets: [...DEFAULT_LAYOUT], wide: readWide(null, DEFAULT_LAYOUT) };
+  const widgets = [...DEFAULT_LAYOUT];
+  const wide = readWide(null, widgets);
+  return { widgets, wide, placement: readPlacement(null, widgets, wide) };
+}
+
+function isPlacement(value: unknown): value is WidgetPlacement {
+  if (!value || typeof value !== 'object') return false;
+  const v = value as Record<string, unknown>;
+  return (COLUMNS as readonly unknown[]).includes(v.col)
+    && (HEIGHTS as readonly unknown[]).includes(v.height);
+}
+
+/**
+ * Every widget's column and height, tolerating anything stored.
+ *
+ * A layout saved before 1420 has no placement, only `wide`. Its widgets are
+ * placed the way the old two-column grid showed them: full-width ones span the
+ * row, and the half-width ones between them alternate left, right, left, so
+ * nobody's dashboard rearranges itself on the day this ships. A widget the
+ * stored placement does not mention (one added by an older client) gets the
+ * same treatment.
+ */
+export function readPlacement(
+  stored: unknown,
+  widgets: readonly WidgetKey[],
+  wide: readonly WidgetKey[],
+): Record<WidgetKey, WidgetPlacement> {
+  const saved = stored && typeof stored === 'object' && !Array.isArray(stored)
+    ? stored as Record<string, unknown>
+    : {};
+  const out = {} as Record<WidgetKey, WidgetPlacement>;
+  let half = 0;
+  for (const key of widgets) {
+    const value = saved[key];
+    if (isPlacement(value)) {
+      out[key] = { col: value.col, height: value.height };
+      half = value.col === 'full' ? 0 : half + 1;
+      continue;
+    }
+    if (wide.includes(key)) {
+      out[key] = { col: 'full', height: 'auto' };
+      half = 0;
+    } else {
+      out[key] = { col: half % 2 === 0 ? 'left' : 'right', height: 'auto' };
+      half += 1;
+    }
+  }
+  return out;
+}
+
+/** The full-width widgets of a placement, in layout order. */
+export function wideOf(
+  widgets: readonly WidgetKey[],
+  placement: Placement,
+): WidgetKey[] {
+  return widgets.filter((key) => placement[key]?.col === 'full');
+}
+
+export type Band =
+  | { kind: 'full'; key: WidgetKey }
+  | { kind: 'columns'; left: WidgetKey[]; right: WidgetKey[] };
+
+/**
+ * The layout as it is drawn: full-width rows, and between them bands of two
+ * independent columns. Consecutive left/right widgets share one band, so a
+ * tall widget on the left sits beside every right-hand widget that follows it
+ * until the next full-width one.
+ */
+export function toBands(widgets: readonly WidgetKey[], placement: Placement): Band[] {
+  const bands: Band[] = [];
+  let current: Extract<Band, { kind: 'columns' }> | null = null;
+  for (const key of widgets) {
+    const col = placement[key]?.col ?? 'left';
+    if (col === 'full') {
+      bands.push({ kind: 'full', key });
+      current = null;
+      continue;
+    }
+    if (!current) {
+      current = { kind: 'columns', left: [], right: [] };
+      bands.push(current);
+    }
+    current[col].push(key);
+  }
+  return bands;
+}
+
+/**
+ * Move `key` to sit just before `before` (or at the end of `afterBandOf`'s
+ * band when `before` is null) and into `col`. The one operation behind drag
+ * and drop; the arrows and column buttons are simpler cases of it.
+ */
+export function moveWidget(
+  layout: { widgets: WidgetKey[]; placement: Placement },
+  key: WidgetKey,
+  col: WidgetColumn,
+  target: { before: WidgetKey } | { endOfBandWith: WidgetKey | null },
+): { widgets: WidgetKey[]; placement: Record<WidgetKey, WidgetPlacement> } {
+  const placement = { ...layout.placement } as Record<WidgetKey, WidgetPlacement>;
+  placement[key] = { col, height: placement[key]?.height ?? 'auto' };
+  const rest = layout.widgets.filter((k) => k !== key);
+  let index = rest.length;
+  if ('before' in target) {
+    const at = rest.indexOf(target.before);
+    if (at !== -1) index = at;
+  } else if (target.endOfBandWith) {
+    // After the last widget of the band holding endOfBandWith.
+    const bands = toBands(rest, placement);
+    const band = bands.find((b) => b.kind === 'columns'
+      && (b.left.includes(target.endOfBandWith!) || b.right.includes(target.endOfBandWith!)));
+    if (band && band.kind === 'columns') {
+      const members = new Set([...band.left, ...band.right]);
+      let last = -1;
+      rest.forEach((k, i) => { if (members.has(k)) last = i; });
+      if (last !== -1) index = last + 1;
+    }
+  }
+  rest.splice(index, 0, key);
+  return { widgets: rest, placement };
 }
 
 const KNOWN = new Set<string>(WIDGET_KEYS);
