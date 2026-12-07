@@ -1,0 +1,23 @@
+// The Helm watchdog Worker. Only needed to deploy from a terminal with
+// `npx wrangler deploy`; the Cloudflare dashboard works without it (see README.md).
+{
+  "$schema": "../node_modules/wrangler/config-schema.json",
+  "name": "helm-watchdog",
+  "main": "worker.js",
+  "compatibility_date": "2026-12-01",
+  // Every 5 minutes. Cloudflare's free plan allows this many runs easily.
+  "triggers": { "crons": ["*/5 * * * *"] },
+  // Make the namespace first: npx wrangler kv namespace create helm-watchdog
+  // and put the id it prints here.
+  "kv_namespaces": [{ "binding": "STATE", "id": "REPLACE_WITH_KV_NAMESPACE_ID" }],
+  // Plain settings. Secrets (HELM_WATCHDOG_TOKEN, M365_CLIENT_SECRET, …) are set
+  // with `npx wrangler secret put NAME`, never written here: this repository is public.
+  "vars": {
+    "HELM_URL": "https://helm.example.com",
+    "NAME": "Helm",
+    "CONFIRM_RUNS": "2",
+    "REMIND_HOURS": "12"
+  },
+  "observability": { "enabled": true },
+  "workers_dev": true
+}

@@ -467,3 +467,26 @@ export const homarrBoardLink = pgTable('homarr_board_link', {
   uniqueIndex('homarr_board_link_prefix_uk').on(t.tokenPrefix),
   index('homarr_board_link_tenant_idx').on(t.tenantId, t.createdAt),
 ]);
+
+/**
+ * Watchdog tokens (1440). Closed to every runtime role; the app reaches the
+ * table only through helm.watchdog_tokens(), helm.create_watchdog_token(),
+ * helm.revoke_watchdog_token(), helm.delete_watchdog_token() and
+ * helm.watchdog_status(). Mirrored here for the drift check.
+ */
+export const watchdogToken = pgTable('watchdog_token', {
+  id: uuid('id').primaryKey().defaultRandom(),
+  tenantId: uuid('tenant_id').notNull().references(() => tenant.id, { onDelete: 'cascade' }),
+  name: text('name').notNull(),
+  tokenPrefix: text('token_prefix').notNull(),
+  tokenHash: bytea('token_hash').notNull(),
+  createdBy: uuid('created_by').references(() => appUser.id, { onDelete: 'set null' }),
+  createdAt: tstz('created_at').notNull().defaultNow(),
+  lastUsedAt: tstz('last_used_at'),
+  useCount: bigint('use_count', { mode: 'number' }).notNull().default(0),
+  revokedAt: tstz('revoked_at'),
+  revokedBy: uuid('revoked_by').references(() => appUser.id, { onDelete: 'set null' }),
+}, (t) => [
+  uniqueIndex('watchdog_token_prefix_uk').on(t.tokenPrefix),
+  index('watchdog_token_tenant_idx').on(t.tenantId, t.createdAt),
+]);
