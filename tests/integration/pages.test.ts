@@ -747,6 +747,25 @@ const PAGES: { name: string; load: () => Promise<unknown> }[] = [
       }),
   },
   {
+    name: 'the Device lifecycle page',
+    load: async () =>
+      (await import('../../src/app/(app)/global/lifecycle/page')).default({ searchParams: p({}) }),
+  },
+  {
+    name: 'the Device lifecycle page, one client, every device',
+    load: async () =>
+      (await import('../../src/app/(app)/global/lifecycle/page')).default({
+        searchParams: p({ client: IDS.orgAcme, issue: 'all' }),
+      }),
+  },
+  {
+    name: 'the Device lifecycle page, with a nonsense client and filter',
+    load: async () =>
+      (await import('../../src/app/(app)/global/lifecycle/page')).default({
+        searchParams: p({ client: 'not-a-uuid', issue: 'nope' }),
+      }),
+  },
+  {
     name: 'the Global Credentials list',
     load: async () =>
       (await import('../../src/app/(app)/global/credentials/page')).default({ searchParams: p({}) }),
