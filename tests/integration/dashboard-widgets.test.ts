@@ -15,6 +15,7 @@ import {
   integrationState, listDevicesNeedingAttention, listExpiring, listIntegrationHealth,
 } from '../../src/lib/workspace/dashboard-data';
 import { DEFAULT_LAYOUT, DEFAULT_WIDE } from '../../src/lib/workspace/widgets';
+import { getNetworkMap, type MapClient } from '../../src/lib/workspace/network-map-data';
 import {
   buildHarness, connectPools, disconnectPools, IDS, resetDatabase, superuserSql, type Harness,
 } from './harness';
@@ -313,6 +314,42 @@ describe('devices needing attention', () => {
   it('shows a client-side user only their own client’s devices', async () => {
     const { rows } = await asActor(IDS.acmeAdmin, (tx) => listDevicesNeedingAttention(tx));
     expect(rows.every((r) => r.organizationId === IDS.orgAcme)).toBe(true);
+  });
+});
+
+describe('network map (1470)', () => {
+  const stateOf = (clients: MapClient[], nodeId: string) => {
+    for (const client of clients) {
+      for (const site of client.sites) {
+        const found = site.devices.find((d) => d[0] === nodeId);
+        if (found) return found[2];
+      }
+    }
+    return undefined;
+  };
+
+  it('gives every device the worst state its synced profiles report', async () => {
+    const map = await asActor(IDS.admin1, (tx) => getNetworkMap(tx));
+    expect(map.clients.some((c) => c.internal)).toBe(true);
+    // Needs a reboot, critical patches, low disk: attention, not offline.
+    expect(stateOf(map.clients, IDS.firewall)).toBe('attention');
+    // Action1 says disconnected and not seen: offline.
+    expect(stateOf(map.clients, IDS.globexServer)).toBe('offline');
+    // Every client has at least one cell to click.
+    expect(map.clients.every((c) => c.sites.length > 0)).toBe(true);
+    // Counts add up to the devices shipped (nothing was cut at this size).
+    const counted = map.clients.reduce((n, c) =>
+      n + Object.values(c.counts).reduce((a, b) => a + b, 0), 0);
+    expect(counted).toBe(map.totalDevices);
+    expect(map.truncated).toBe(0);
+    // The tenant-wide Action1 connection is failing, so the hive core says so.
+    expect(map.syncProblems).toContain('Action1 failing');
+  });
+
+  it('shows a client-side user only their own comb', async () => {
+    const map = await asActor(IDS.acmeAdmin, (tx) => getNetworkMap(tx));
+    expect(map.clients.map((c) => c.id)).toEqual([IDS.orgAcme]);
+    expect(map.syncProblems).toEqual([]);
   });
 });
 

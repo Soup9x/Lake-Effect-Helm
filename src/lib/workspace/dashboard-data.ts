@@ -20,6 +20,7 @@ export interface IntegrationHealthRow {
   provider: string;
   name: string;
   /** The client a per-client connection belongs to (Proxmox, M365); null when tenant-wide. */
+  organizationId: string | null;
   organizationName: string | null;
   state: IntegrationState;
   lastSyncAt: string | null;
@@ -72,13 +73,15 @@ const STATE_ORDER: Record<IntegrationState, number> = {
 
 export async function listIntegrationHealth(tx: HelmTx): Promise<IntegrationHealthRow[]> {
   const rows = await tx<{
-    id: string; provider: string; display_name: string; organization_name: string | null;
+    id: string; provider: string; display_name: string;
+    organization_id: string | null; organization_name: string | null;
     sync_enabled: boolean; sync_interval_minutes: number;
     last_sync_at: Date | null; last_success_at: Date | null;
     consecutive_failures: number; last_error: string | null;
     last_run_status: string | null; last_run_error: string | null;
   }[]>`
-    SELECT c.id, c.provider::text AS provider, c.display_name, o.name AS organization_name,
+    SELECT c.id, c.provider::text AS provider, c.display_name,
+           c.organization_id, o.name AS organization_name,
            c.sync_enabled, c.sync_interval_minutes, c.last_sync_at, c.last_success_at,
            c.consecutive_failures, c.last_error,
            r.status AS last_run_status, r.error_summary AS last_run_error
@@ -110,6 +113,7 @@ export async function listIntegrationHealth(tx: HelmTx): Promise<IntegrationHeal
         id: r.id,
         provider: r.provider,
         name: r.display_name,
+        organizationId: r.organization_id,
         organizationName: r.organization_name,
         state,
         lastSyncAt: r.last_sync_at?.toISOString() ?? null,

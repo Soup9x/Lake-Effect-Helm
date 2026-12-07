@@ -29,6 +29,8 @@ import {
 import { SentinelOneThreatsWidget } from '@/components/widgets/sentinelone-threats';
 import { DeviceLifecycleWidget } from '@/components/widgets/device-lifecycle';
 import { loadLifecycleDevices, summarise } from '@/lib/lifecycle/queries';
+import { NetworkMapWidget } from '@/components/widgets/network-map';
+import { getNetworkMap } from '@/lib/workspace/network-map-data';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -230,6 +232,7 @@ export default async function DashboardPage() {
         }))
       : null;
     const canConfigureRmm = session.permissions.includes('integration:rmm:manage');
+    const networkMap = wants('network_map') ? await getNetworkMap(tx) : null;
 
     // Not conditional on a widget: the strip is fixed, so this runs on every
     // load. Two counts out of one index scan over this actor's own steps.
@@ -239,7 +242,7 @@ export default async function DashboardPage() {
       layout, counts: countRow, favorites, recent, upcoming, activity, health,
       usage: usage[0], quickClients, mappings, tasks,
       integrations, devices, domains, warranties, unread, inbox, myTasks,
-      teamDefault, sentinelOne, canConfigureRmm, lifecycle,
+      teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
     };
   });
 
@@ -247,7 +250,7 @@ export default async function DashboardPage() {
     layout, counts, favorites, recent, upcoming, activity, health,
     usage, quickClients, mappings, tasks,
     integrations, devices, domains, warranties, unread, inbox, myTasks,
-    teamDefault, sentinelOne, canConfigureRmm, lifecycle,
+    teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
   } = data;
   const expired = Number(counts?.expired ?? 0);
   const openTasks = tasks.open;
@@ -331,6 +334,8 @@ export default async function DashboardPage() {
         return lifecycle
           ? <DeviceLifecycleWidget total={lifecycle.total} clients={lifecycle.clients} windows10={lifecycle.windows10} />
           : null;
+      case 'network_map':
+        return networkMap ? <NetworkMapWidget data={networkMap} /> : null;
     }
   }
 
