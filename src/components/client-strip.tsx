@@ -1,6 +1,5 @@
 /**
- * The two rows of avatars above the clients table: what you opened, what you
- * starred.
+ * The Starred / Recently opened card above the clients table.
  *
  * WHY BOTH, WHEN THE TABLE ALREADY SORTS STARRED CLIENTS FIRST. They answer
  * different questions. Favourites is "the six clients I own", which is stable
@@ -21,10 +20,10 @@ import { Clock, Star } from 'lucide-react';
 import { ClientAvatar } from './client-avatar';
 import type { FavoriteClient, RecentItem } from '@/lib/workspace/queries';
 
-/** Rows of this many, which is the point where the strip stops being scannable. */
-const RECENT_LIMIT = 8;
+/** The point where a row stops being scannable. */
+const RECENT_LIMIT = 6;
 
-function Strip({
+function Section({
   icon,
   label,
   children,
@@ -34,15 +33,15 @@ function Strip({
   children: React.ReactNode;
 }) {
   return (
-    <div className="flex min-w-0 items-center gap-3">
-      <span className="flex shrink-0 items-center gap-1.5 text-xs font-medium text-ink-faint">
+    <section className="flex min-w-0 flex-col gap-2">
+      <h2 className="flex items-center gap-1.5 text-sm font-semibold text-ink">
         {icon}
         {label}
-      </span>
-      {/* Scrolls rather than wraps: a strip that becomes three rows pushes the
-          table off the screen, which is the thing people came for. */}
-      <div className="flex min-w-0 gap-1.5 overflow-x-auto pb-1">{children}</div>
-    </div>
+      </h2>
+      {/* Scrolls rather than wraps: a section that becomes three rows pushes
+          the table off the screen, which is the thing people came for. */}
+      <div className="flex min-w-0 gap-2 overflow-x-auto pb-1">{children}</div>
+    </section>
   );
 }
 
@@ -59,12 +58,12 @@ function Tile({
     <Link
       href={href}
       title={name}
-      className="flex shrink-0 items-center gap-2 rounded-md border border-border bg-surface px-2 py-1 text-xs text-ink-muted transition-colors hover:border-brand hover:text-brand"
+      className="flex shrink-0 items-center gap-2 rounded-lg border border-border bg-surface-raised px-2.5 py-1.5 text-sm text-ink transition-colors hover:border-brand hover:text-brand"
     >
       <ClientAvatar name={name} logoUrl={logoUrl} size="sm" />
       {/* Truncated, not abbreviated: "Northwind Managed Serv…" is readable and
           an initials-only tile is a guessing game. */}
-      <span className="max-w-[10rem] truncate">{name}</span>
+      <span className="max-w-[12rem] truncate">{name}</span>
     </Link>
   );
 }
@@ -79,28 +78,27 @@ export function ClientStrip({
   /** organizationId → logo_url, so neither query has to carry the column. */
   logos: ReadonlyMap<string, string | null>;
 }) {
-  const recentClients = recents.filter((item) => item.kind === 'client').slice(0, RECENT_LIMIT);
+  // A starred client is already one click away in Starred, so Recent leaves
+  // it out: the same name twice in two rows is noise, not information.
+  const starred = new Set(favorites.map((f) => f.organizationId));
+  const recentClients = recents
+    .filter((item) => item.kind === 'client' && !starred.has(item.id))
+    .slice(0, RECENT_LIMIT);
 
-  // Nothing to show on a first visit, and an empty strip with two labels is
-  // worse than no strip: it reserves space to say nothing.
+  // Nothing to show on a first visit, and an empty card with two headings is
+  // worse than no card: it reserves space to say nothing.
   if (recentClients.length === 0 && favorites.length === 0) return null;
 
+  // One card, two clearly headed sections: Starred first because it is the
+  // stable list, then Recent. Side by side on wide screens, stacked on phones.
   return (
-    <div className="flex flex-col gap-2 border-b border-border pb-3">
-      {recentClients.length > 0 && (
-        <Strip icon={<Clock className="size-3.5" aria-hidden />} label="Recent">
-          {recentClients.map((item) => (
-            <Tile
-              key={item.id}
-              href={item.href}
-              name={item.name}
-              logoUrl={logos.get(item.id)}
-            />
-          ))}
-        </Strip>
-      )}
+    <div
+      className={`grid gap-4 rounded-lg border border-border bg-surface p-4 lg:gap-6 ${
+        favorites.length > 0 && recentClients.length > 0 ? 'lg:grid-cols-2' : ''
+      }`}
+    >
       {favorites.length > 0 && (
-        <Strip icon={<Star className="size-3.5" aria-hidden />} label="Starred">
+        <Section icon={<Star className="size-4 text-ink-faint" aria-hidden />} label="Starred">
           {favorites.map((favorite) => (
             <Tile
               key={favorite.organizationId}
@@ -109,7 +107,19 @@ export function ClientStrip({
               logoUrl={logos.get(favorite.organizationId)}
             />
           ))}
-        </Strip>
+        </Section>
+      )}
+      {recentClients.length > 0 && (
+        <Section icon={<Clock className="size-4 text-ink-faint" aria-hidden />} label="Recently opened">
+          {recentClients.map((item) => (
+            <Tile
+              key={item.id}
+              href={item.href}
+              name={item.name}
+              logoUrl={logos.get(item.id)}
+            />
+          ))}
+        </Section>
       )}
     </div>
   );
