@@ -6,7 +6,8 @@ import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { PairedBrowsersCard } from '@/components/paired-browsers-card';
 import { listMyBrowsers } from '@/lib/extension/pairing';
-import { EXTENSION_DOWNLOAD_URL, EXTENSION_RELEASES_URL } from '@/lib/extension/download';
+import { extensionDownloadUrl, extensionReleasesUrl } from '@/lib/extension/download';
+import { defaultRepo, readRepo } from '@/lib/updates/source';
 import { requestOrigin } from '@/lib/settings/origin';
 
 export const dynamic = 'force-dynamic';
@@ -24,7 +25,9 @@ export default async function PersonalBrowserExtensionPage() {
   const membership = identity.memberships.find((m) => m.tenantId === identity.tenantId);
   const allowed = membership?.orgScopeAll === true;
 
-  const browsers = allowed ? await withTenant(actorOf(identity), (tx) => listMyBrowsers(tx)) : [];
+  const { browsers, repo } = allowed
+    ? await withTenant(actorOf(identity), async (tx) => ({ browsers: await listMyBrowsers(tx), repo: await readRepo(tx) }))
+    : { browsers: [], repo: defaultRepo() };
 
   return (
     <>
@@ -61,11 +64,11 @@ export default async function PersonalBrowserExtensionPage() {
                   </p>
                   <div className="flex flex-wrap items-center gap-3">
                     <Button asChild variant="primary">
-                      <a href={EXTENSION_DOWNLOAD_URL}>
+                      <a href={extensionDownloadUrl(repo)}>
                         <Download aria-hidden /> Download helm-extension.zip
                       </a>
                     </Button>
-                    <a href={EXTENSION_RELEASES_URL} className="text-brand hover:underline" target="_blank" rel="noreferrer">
+                    <a href={extensionReleasesUrl(repo)} className="text-brand hover:underline" target="_blank" rel="noreferrer">
                       All versions
                     </a>
                   </div>

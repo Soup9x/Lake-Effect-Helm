@@ -25,7 +25,8 @@
  * four requests a day, far inside GitHub's unauthenticated limit of 60 an hour.
  */
 
-const DEFAULT_REPO = 'Soup9x/Lake-Effect-Helm';
+import { defaultRepo, isRepoName } from './source';
+
 const DEFAULT_BRANCH = 'main';
 const DEFAULT_INSTALL_DIR = '/opt/lake-effect-helm';
 
@@ -85,12 +86,15 @@ export interface UpdateConfig {
   installDir: string;
 }
 
-function readConfig(): UpdateConfig {
+/**
+ * `repo` is the one saved on the Updates page (1430, src/lib/updates/source.ts)
+ * when the caller has read it; without it, HELM_UPDATE_REPO or the built-in.
+ */
+function readConfig(repo?: string | null): UpdateConfig {
   const commit = (process.env.HELM_BUILD_COMMIT ?? '').trim().toLowerCase();
-  const repo = (process.env.HELM_UPDATE_REPO ?? '').trim();
   return {
     enabled: !/^(off|false|0|no)$/i.test((process.env.HELM_UPDATE_CHECK ?? '').trim()),
-    repo: /^[\w.-]+\/[\w.-]+$/.test(repo) ? repo : DEFAULT_REPO,
+    repo: repo && isRepoName(repo) ? repo : defaultRepo(),
     branch: (process.env.HELM_UPDATE_BRANCH ?? '').trim() || DEFAULT_BRANCH,
     token: (process.env.HELM_UPDATE_GITHUB_TOKEN ?? '').trim() || null,
     commit: /^[0-9a-f]{7,40}$/.test(commit) ? commit : null,
@@ -255,9 +259,11 @@ async function fetchStatus(config: UpdateConfig): Promise<UpdateStatus> {
 // --- The cache ---------------------------------------------------------------
 
 let cached: { status: UpdateStatus; at: number } | null = null;
-let inflight: Promise<UpdateStatus> | null = null;
+let inflight: { repo: string; promise: Promise<UpdateStatus> } | null = null;
 
-function fresh(entry: { status: UpdateStatus; at: number }): boolean {
+function fresh(entry: { status: UpdateStatus; at: number }, repo: string): boolean {
+  // An answer about another repository (the setting just changed) is no answer.
+  if (entry.status.repo !== repo) return false;
   const ttl = entry.status.state === 'error' ? RETRY_AFTER_MS : CHECK_EVERY_MS;
   return Date.now() - entry.at < ttl;
 }
@@ -267,21 +273,25 @@ function fresh(entry: { status: UpdateStatus; at: number }): boolean {
  * `force` is set — the "Check now" button). Concurrent callers share one
  * request.
  */
-export async function getUpdateStatus(options: { force?: boolean } = {}): Promise<UpdateStatus> {
-  const config = readConfig();
+export async function getUpdateStatus(
+  options: { force?: boolean; repo?: string | null } = {},
+): Promise<UpdateStatus> {
+  const config = readConfig(options.repo);
   if (!config.enabled) return baseStatus(config, 'disabled');
   if (!config.commit) return baseStatus(config, 'unknown_build');
 
-  if (!options.force && cached && fresh(cached)) return cached.status;
-  inflight ??= fetchStatus(config)
+  if (!options.force && cached && fresh(cached, config.repo)) return cached.status;
+  if (inflight?.repo === config.repo) return inflight.promise;
+  const promise = fetchStatus(config)
     .then((status) => {
       cached = { status, at: Date.now() };
       return status;
     })
     .finally(() => {
-      inflight = null;
+      if (inflight?.promise === promise) inflight = null;
     });
-  return inflight;
+  inflight = { repo: config.repo, promise };
+  return promise;
 }
 
 /** Whatever is already known, without asking GitHub. For a badge on a page that should not wait. */

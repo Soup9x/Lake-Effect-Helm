@@ -20,12 +20,15 @@ import { apiFetch } from '@/lib/ui/api';
 import { formatDate, formatDateTime } from '@/lib/ui/format';
 import type { UpdateState, UpdateStatus } from '@/lib/updates/check';
 import { openRequest, type UpdateRequest, type UpdaterState } from '@/lib/updates/requests';
+import type { UpdateSource } from '@/lib/updates/source';
 import { InstallButtons, OpenRequest, UpdateHistory } from './update-install';
+import { UpdateSourceCard } from './update-source';
 
 export interface UpdatesSnapshot {
   status: UpdateStatus;
   updater: UpdaterState;
   requests: UpdateRequest[];
+  source: UpdateSource;
 }
 
 /** How often the page asks while an update is queued or running. */
@@ -53,7 +56,7 @@ export function UpdatesCard({ initial }: { initial: UpdatesSnapshot }) {
   const [busy, setBusy] = useState(false);
   const [failure, setFailure] = useState<string | null>(null);
   const [restarting, setRestarting] = useState(false);
-  const { status, updater, requests } = snapshot;
+  const { status, updater, requests, source } = snapshot;
   const open = openRequest(requests);
 
   const checkNow = async () => {
@@ -77,8 +80,9 @@ export function UpdatesCard({ initial }: { initial: UpdatesSnapshot }) {
     if (result.ok) setSnapshot(result.value);
   }, []);
 
-  // Follow a queued or running update until it finishes.
-  const following = open !== null || restarting;
+  // Follow a queued or running update until it finishes, and a new
+  // repository until the updater has looked at it.
+  const following = open !== null || restarting || (source.state === 'pending' && updater.installed);
   useEffect(() => {
     if (!following) return;
     const timer = setInterval(() => void refresh(), FOLLOW_MS);
@@ -282,6 +286,18 @@ export function UpdatesCard({ initial }: { initial: UpdatesSnapshot }) {
           </div>
         </CardContent>
       </Card>
+
+      <UpdateSourceCard
+        source={source}
+        branch={status.branch}
+        installDir={status.installDir}
+        updaterInstalled={updater.installed}
+        onChanged={(next) => {
+          setSnapshot((s) => ({ ...s, source: next }));
+          // Ask the new repository straight away.
+          void checkNow();
+        }}
+      />
 
       {history.length > 0 && (
         <Card>

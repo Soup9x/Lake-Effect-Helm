@@ -7,6 +7,7 @@ import { hasReauth, reauthenticate, reauthFields } from '@/lib/auth/reauthentica
 import { withTenant } from '@/lib/db/client';
 import { getUpdateStatus } from '@/lib/updates/check';
 import { readUpdater, requestUpdate } from '@/lib/updates/requests';
+import { readRepo } from '@/lib/updates/source';
 
 /**
  * POST /api/tenant/updates/requests — install the newest Helm, now or at a time.
@@ -41,7 +42,8 @@ export const POST = publicRoute(async (request, requestId) => {
     return result.data;
   });
 
-  const status = await getUpdateStatus();
+  const repo = await withTenant(actorFor(identity, requestId), (tx) => readRepo(tx));
+  const status = await getUpdateStatus({ repo });
   if (status.state !== 'available' || !status.latest) {
     throw ApiError.conflict('there is no newer version to install');
   }

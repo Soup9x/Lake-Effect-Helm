@@ -18,6 +18,8 @@ import { connectPools, disconnectPools, IDS, resetDatabase, superuserSql } from 
 import { GET as getUpdates } from '../../src/app/api/tenant/updates/route';
 import { POST as requestRoute } from '../../src/app/api/tenant/updates/requests/route';
 import { DELETE as cancelRoute } from '../../src/app/api/tenant/updates/requests/[requestId]/route';
+import { PUT as sourceRoute } from '../../src/app/api/tenant/updates/source/route';
+import { readRepo } from '../../src/lib/updates/source';
 import { resetUpdateCache } from '../../src/lib/updates/check';
 import { listDeploys } from '../../src/lib/updates/history';
 
@@ -239,5 +241,103 @@ describe('the update history (1220)', () => {
     expect(deploys.map((d) => [d.iteration, d.source, d.commit.slice(0, 1)])).toEqual([[2, 'page', 'b'], [1, 'setup', 'a']]);
     expect(deploys[0]).toMatchObject({ requestedBy: expect.any(String), log: 'built fine', previousCommit: OLD });
     expect(deploys[1]).toMatchObject({ hostUser: 'nolan', requestedBy: null, log: null, changes: [{ pr: 110, title: 'Diagram editor' }] });
+  });
+});
+
+describe('where updates come from (1430)', () => {
+  /**
+   * GitHub, where the default repository has id 7 and was renamed to
+   * Havron/Helm; Someone/Fork is a different repository.
+   */
+  function githubKnows(): void {
+    vi.stubGlobal('fetch', vi.fn(async (url: string) => {
+      const path = url.replace('https://api.github.com/repos/', '');
+      if (path === 'Soup9x/Lake-Effect-Helm' || path === 'Havron/Helm') return Response.json({ id: 7, full_name: 'Havron/Helm' });
+      if (path === 'Someone/Fork') return Response.json({ id: 99, full_name: 'Someone/Fork' });
+      if (path.endsWith('/branches/main')) return Response.json({ name: 'main' });
+      if (path.startsWith('Havron/Helm/compare/')) {
+        return Response.json({
+          status: 'identical', ahead_by: 0, behind_by: 0, html_url: '',
+          base_commit: { sha: OLD, html_url: '', commit: { message: 'old' } }, commits: [],
+        });
+      }
+      return new Response('', { status: 404 });
+    }));
+  }
+  const put = (payload: unknown) => sourceRoute(req('PUT', '/api/tenant/updates/source', payload));
+
+  beforeEach(async () => {
+    delete process.env.HELM_UPDATE_REPO;
+    await su((sql) => sql`DELETE FROM helm_update_source`);
+    githubKnows();
+  });
+
+  it('is the default until somebody sets it, and readable by any signed-in session', async () => {
+    const repo = await withTenant({ tenantId: IDS.tenant1, actorId: IDS.tech1, actorType: 'user' }, (tx) => readRepo(tx));
+    expect(repo).toBe('Soup9x/Lake-Effect-Helm');
+    await expect(withTenant({ tenantId: IDS.tenant1, actorId: IDS.admin1, actorType: 'user' }, (tx) =>
+      tx`SELECT count(*) FROM helm_update_source`)).rejects.toThrow(/permission denied/);
+  });
+
+  it('needs tenant:write, the password, and a step-up the database checks itself', async () => {
+    currentUser = TECH;
+    expect((await put({ repo: 'Havron/Helm', password: PASSWORDS[IDS.tech1] })).status).toBe(403);
+
+    currentUser = ADMIN;
+    expect((await put({ repo: 'Havron/Helm' })).status).toBe(400);
+    expect((await put({ repo: 'Havron/Helm', password: 'not it' })).status).toBe(401);
+
+    // Without a recent step-up (earlier tests left one behind), the database
+    // refuses whatever the route does.
+    await su((sql) => sql`DELETE FROM step_up_verification WHERE user_id = ${IDS.admin1}`);
+    await expect(withTenant({ tenantId: IDS.tenant1, actorId: IDS.admin1, actorType: 'user' }, (tx) =>
+      tx`SELECT * FROM helm.set_helm_update_repo('Havron/Helm')`)).rejects.toThrow(/password again/);
+    expect(await su((sql) => sql`SELECT count(*)::int AS n FROM helm_update_source`)).toEqual([{ n: 0 }]);
+  });
+
+  it('refuses anything that is not a GitHub repository, here and in the database', async () => {
+    currentUser = ADMIN;
+    for (const repo of ['https://gitlab.com/a/b', 'a/b/c', 'file:///etc', 'a/--upload-pack=x']) {
+      expect((await put({ repo, password: PASSWORDS[IDS.admin1] })).status, repo).toBe(400);
+    }
+    await expect(su((sql) => sql`INSERT INTO helm_update_source (repo) VALUES ('a/b; rm -rf /')`))
+      .rejects.toThrow(/check constraint/);
+  });
+
+  it('refuses a fork or any other repository: it only follows a rename', async () => {
+    currentUser = ADMIN;
+    const { status, body } = await read(await put({ repo: 'Someone/Fork', password: PASSWORDS[IDS.admin1] }));
+    expect(status).toBe(409);
+    expect(body.error.message).toMatch(/different GitHub repository/);
+    expect(await su((sql) => sql`SELECT count(*)::int AS n FROM helm_update_source`)).toEqual([{ n: 0 }]);
+  });
+
+  it('saves the current name, audits the change, and the update check follows it', async () => {
+    currentUser = ADMIN;
+    const { status, body } = await read(await put({
+      repo: 'https://github.com/Soup9x/Lake-Effect-Helm.git', password: PASSWORDS[IDS.admin1],
+    }));
+    expect(status, JSON.stringify(body)).toBe(200);
+    expect(body.source).toMatchObject({ repo: 'Havron/Helm', state: 'pending', setBy: expect.any(String) });
+    expect(body.renamedFrom).toBe('Soup9x/Lake-Effect-Helm');
+
+    const updates = await read(await getUpdates(req('GET', '/api/tenant/updates')));
+    expect(updates.body.status.repo).toBe('Havron/Helm');
+    expect(updates.body.source.repo).toBe('Havron/Helm');
+
+    const audit = await su((sql) => sql`
+      SELECT metadata FROM audit_log WHERE action = 'update.source_changed' ORDER BY occurred_at DESC LIMIT 1
+    `);
+    expect(audit[0]!.metadata).toMatchObject({ to: 'Havron/Helm' });
+
+    // Saving the same again is refused while it is pending or applied.
+    expect((await put({ repo: 'Havron/Helm', password: PASSWORDS[IDS.admin1] })).status).toBe(409);
+  });
+
+  it('waits while an update is installing', async () => {
+    await su((sql) => sql`INSERT INTO helm_update (target_commit, status) VALUES (${NEW}, 'running')`);
+    currentUser = ADMIN;
+    const { status } = await read(await put({ repo: 'Havron/Helm', password: PASSWORDS[IDS.admin1] }));
+    expect(status).toBe(409);
   });
 });

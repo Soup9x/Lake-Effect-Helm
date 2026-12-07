@@ -7,7 +7,7 @@ import { UpdatesTabs } from '@/components/updates-tabs';
 import { UpdateTimeline } from '@/components/update-history';
 import { listDeploys } from '@/lib/updates/history';
 import { listUpdateRequests } from '@/lib/updates/requests';
-import { readUpdateConfig } from '@/lib/updates/check';
+import { readRepo } from '@/lib/updates/source';
 
 /**
  * Administration → Updates → History: every version this server has run
@@ -18,7 +18,7 @@ export default async function UpdateHistoryPage() {
   const identity = await getServerIdentity();
   const history = await withTenant(actorOf(identity), async (tx, session) =>
     session.permissions.includes('tenant:write')
-      ? { deploys: await listDeploys(tx), requests: await listUpdateRequests(tx, 100) }
+      ? { deploys: await listDeploys(tx), requests: await listUpdateRequests(tx, 100), repo: await readRepo(tx) }
       : null);
 
   return (
@@ -37,7 +37,7 @@ export default async function UpdateHistoryPage() {
               <CardTitle>Update history</CardTitle>
             </CardHeader>
             <CardContent>
-              <UpdateTimeline deploys={history.deploys} requests={history.requests} repo={readUpdateConfig().repo} />
+              <UpdateTimeline deploys={history.deploys} requests={history.requests} repo={history.repo} />
             </CardContent>
           </Card>
         ) : (
