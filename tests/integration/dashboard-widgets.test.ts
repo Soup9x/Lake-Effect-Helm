@@ -317,7 +317,7 @@ describe('devices needing attention', () => {
   });
 });
 
-describe('network map (1450)', () => {
+describe('network map (1470)', () => {
   const stateOf = (clients: MapClient[], nodeId: string) => {
     for (const client of clients) {
       for (const site of client.sites) {

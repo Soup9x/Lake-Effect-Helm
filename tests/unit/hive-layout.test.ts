@@ -3,7 +3,7 @@ import {
   distance, fromPixel, key, layoutHive, neighbours, spiral, toPixel,
 } from '../../src/lib/ui/hive-layout';
 
-describe('hive layout (network map, 1450)', () => {
+describe('hive layout (network map, 1470)', () => {
   it('spirals outward ring by ring without repeating a cell', () => {
     const cells = spiral(19);
     expect(new Set(cells.map(key)).size).toBe(19);

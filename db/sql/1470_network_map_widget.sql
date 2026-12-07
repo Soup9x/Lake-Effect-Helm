@@ -1,5 +1,5 @@
 -- =============================================================================
--- 1450 — the network map dashboard widget
+-- 1470 — the network map dashboard widget
 --
 -- Nolan asked (2026-12-07) for a large, living view of the estate he can pick
 -- sites out of: a honeycomb where each client is a comb, each site a cell,
@@ -9,6 +9,10 @@
 --
 -- 'network_map' joins helm.dashboard_layout_valid()'s list. Placement
 -- (1420) validates its keys through the same function, so it needs no change.
+--
+-- The list also names 'device_lifecycle' (1460, opened alongside this one):
+-- each redefinition must carry every key, or whichever runs last drops the
+-- other's widget. Naming a key no client offers yet is harmless.
 -- =============================================================================
 SET search_path = public, extensions;
 
@@ -27,7 +31,7 @@ AS $$
              'client_health', 'quick_actions', 'usage_summary', 'sync_status',
              'integration_health', 'device_attention', 'expiring_domains',
              'expiring_warranties', 'notifications', 'my_tasks',
-             'sentinelone_threats', 'network_map'
+             'sentinelone_threats', 'device_lifecycle', 'network_map'
            )
          )
          AND (SELECT count(DISTINCT w.key) FROM jsonb_array_elements_text(p_widgets) AS w(key))
@@ -44,7 +48,7 @@ BEGIN
     'client_health', 'quick_actions', 'usage_summary', 'sync_status',
     'integration_health', 'device_attention', 'expiring_domains',
     'expiring_warranties', 'notifications', 'my_tasks', 'sentinelone_threats',
-    'network_map'
+    'device_lifecycle', 'network_map'
   ] LOOP
     IF NOT helm.dashboard_layout_valid(to_jsonb(ARRAY[v_key])) THEN
       RAISE EXCEPTION 'helm: dashboard_layout_valid() refuses the widget key %', v_key;

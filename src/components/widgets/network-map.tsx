@@ -18,7 +18,7 @@ import type {
 } from '@/lib/workspace/network-map-data';
 
 /**
- * The network hive (1450): a living honeycomb of every client and site.
+ * The network hive (1470): a living honeycomb of every client and site.
  *
  * Each client is a comb, each site one cell of it, and each device a speck
  * drifting over its site's cell. The MSP's own organisation is the orange

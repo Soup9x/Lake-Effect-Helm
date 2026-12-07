@@ -1,5 +1,5 @@
 /**
- * What the network map widget (1450) draws: every client, its sites, and its
+ * What the network map widget (1470) draws: every client, its sites, and its
  * devices, each with a health state.
  *
  * Runs under the caller's RLS like every dashboard query, so a co-managed

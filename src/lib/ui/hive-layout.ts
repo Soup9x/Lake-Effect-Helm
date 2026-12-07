@@ -1,5 +1,5 @@
 /**
- * Honeycomb layout for the network map widget (1450).
+ * Honeycomb layout for the network map widget (1470).
  *
  * Every cell sits on ONE pointy-top hex grid, in axial coordinates (q, r).
  * A client is a comb: a compact spiral of cells, one per site. Combs are
