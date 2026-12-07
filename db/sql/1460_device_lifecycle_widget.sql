@@ -9,6 +9,10 @@
 -- No table and no data: the page and the widget judge each device in
 -- TypeScript (src/lib/lifecycle/), against an end-of-support date table kept
 -- in code. Only the list of widget keys, last set in 1360, changes here.
+--
+-- 'network_map' is listed too: 1470 (the network map widget, a parallel
+-- change) also redefines this function, and whichever of the two a host
+-- applies last must keep both keys.
 -- =============================================================================
 
 SET search_path = public, extensions;
@@ -28,7 +32,7 @@ AS $$
              'client_health', 'quick_actions', 'usage_summary', 'sync_status',
              'integration_health', 'device_attention', 'expiring_domains',
              'expiring_warranties', 'notifications', 'my_tasks',
-             'sentinelone_threats', 'device_lifecycle'
+             'sentinelone_threats', 'device_lifecycle', 'network_map'
            )
          )
          AND (SELECT count(DISTINCT w.key) FROM jsonb_array_elements_text(p_widgets) AS w(key))
@@ -45,7 +49,7 @@ BEGIN
     'client_health', 'quick_actions', 'usage_summary', 'sync_status',
     'integration_health', 'device_attention', 'expiring_domains',
     'expiring_warranties', 'notifications', 'my_tasks', 'sentinelone_threats',
-    'device_lifecycle'
+    'device_lifecycle', 'network_map'
   ] LOOP
     IF NOT helm.dashboard_layout_valid(to_jsonb(ARRAY[v_key])) THEN
       RAISE EXCEPTION 'helm: dashboard_layout_valid() refuses the widget key %', v_key;
