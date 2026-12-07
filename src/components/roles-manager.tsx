@@ -19,6 +19,7 @@ import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { FieldHint, Input, Label, Select, Textarea } from '@/components/ui/field';
 import { Modal } from '@/components/ui/modal';
 import { apiFetch } from '@/lib/ui/api';
+import { compareRoles, type RoleComparison } from '@/lib/roles/compare';
 
 export interface RoleRow {
   key: string;
@@ -81,6 +82,11 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
     return [...groups.entries()];
   }, [permissions]);
   const describe = useMemo(() => new Map(permissions.map((p) => [p.key, p])), [permissions]);
+
+  const comparisons = useMemo(
+    () => new Map(roles.map((r) => [r.key, compareRoles(r, roles)] as const)),
+    [roles],
+  );
 
   const levelsFor = (mspStaff: boolean) => levels.filter((l) => l.mspStaff === mspStaff && l.rank <= myRank);
 
@@ -158,7 +164,8 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
             <ShieldCheck className="size-4 text-ink-faint" aria-hidden /> Roles
           </CardTitle>
           <p className="mt-1 text-sm text-ink-muted">
-            What each role can do. Build your own from individual permissions; the built-in roles stay as they are.
+            What each role can do, and what it adds over the role below it. Build your own from individual
+            permissions; the built-in roles stay as they are.
           </p>
         </div>
         {canManage && (
@@ -171,6 +178,7 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
         <ul className="divide-y divide-border">
           {roles.map((role) => {
             const expanded = open === role.key;
+            const diff = comparisons.get(role.key) ?? null;
             return (
               <li key={role.key}>
                 <div className="flex items-center gap-3 px-4 py-3">
@@ -193,6 +201,7 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
                         {levelLabel(levels, role.rank)} · {role.permissions.length} permission{role.permissions.length === 1 ? '' : 's'}
                         {' · '}{role.holders} holder{role.holders === 1 ? '' : 's'}
                       </span>
+                      {diff && <DiffSummary diff={diff} describe={describe} />}
                     </span>
                   </button>
                   {canManage && role.isCustom && (
@@ -213,18 +222,31 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
                 {expanded && (
                   <div className="space-y-2 border-t border-border bg-surface-sunken px-4 py-3 text-sm">
                     {role.description && <p className="text-ink-muted">{role.description}</p>}
-                    {role.permissions.length === 0
+                    {role.permissions.length === 0 && (!diff || diff.missing.length === 0)
                       ? <p className="text-ink-muted">No permissions.</p>
-                      : (
-                        <ul className="grid gap-1 sm:grid-cols-2">
-                          {role.permissions.map((k) => (
-                            <li key={k}>
-                              <span className="font-mono text-xs text-ink">{k}</span>
-                              {describe.get(k) && <span className="text-xs text-ink-muted"> — {describe.get(k)!.description}</span>}
-                            </li>
-                          ))}
-                        </ul>
-                      )}
+                      : diff
+                        ? (
+                          <>
+                            {diff.added.length > 0 && (
+                              <PermissionGroup
+                                title={`Adds over ${diff.base.name}`} keys={diff.added} describe={describe} tone="added"
+                              />
+                            )}
+                            {diff.missing.length > 0 && (
+                              <PermissionGroup
+                                title={`${diff.base.name} has, this role does not`} keys={diff.missing}
+                                describe={describe} tone="missing"
+                              />
+                            )}
+                            {role.permissions.length > diff.added.length && (
+                              <PermissionGroup
+                                title={`Same as ${diff.base.name}`}
+                                keys={role.permissions.filter((k) => !diff.added.includes(k))} describe={describe}
+                              />
+                            )}
+                          </>
+                        )
+                        : <PermissionList keys={role.permissions} describe={describe} />}
                   </div>
                 )}
               </li>
@@ -354,5 +376,69 @@ export function RolesManager({ roles, permissions, levels, canManage, myRank, my
         </Modal>
       )}
     </Card>
+  );
+}
+
+type Describe = ReadonlyMap<string, PermissionRow>;
+
+/** One line under the role's name: what it adds over (and lacks from) the role it is compared with. */
+function DiffSummary({ diff, describe }: { diff: RoleComparison; describe: Describe }) {
+  if (diff.added.length === 0 && diff.missing.length === 0) {
+    return <span className="mt-1 block text-xs text-ink-muted">Same permissions as {diff.base.name}</span>;
+  }
+  return (
+    <span className="mt-1.5 flex flex-col gap-1 text-xs">
+      {diff.added.length > 0 && (
+        <span className="flex flex-wrap items-center gap-1">
+          <span className="text-ink-muted">
+            +{diff.added.length} over {diff.base.name}:
+          </span>
+          {diff.added.map((k) => (
+            <Badge key={k} tone="brand" className="font-mono font-normal" title={describe.get(k)?.description}>{k}</Badge>
+          ))}
+        </span>
+      )}
+      {diff.missing.length > 0 && (
+        <span className="flex flex-wrap items-center gap-1">
+          <span className="text-ink-muted">
+            −{diff.missing.length} compared with {diff.base.name}:
+          </span>
+          {diff.missing.map((k) => (
+            <Badge key={k} tone="neutral" className="font-mono font-normal line-through" title={describe.get(k)?.description}>
+              {k}
+            </Badge>
+          ))}
+        </span>
+      )}
+    </span>
+  );
+}
+
+function PermissionGroup({ title, keys, describe, tone }: {
+  title: string; keys: readonly string[]; describe: Describe; tone?: 'added' | 'missing';
+}) {
+  const box = tone === 'added'
+    ? 'rounded-md border border-brand/30 bg-brand-tint/60 p-3'
+    : tone === 'missing' ? 'rounded-md border border-dashed border-border p-3' : 'pt-1';
+  return (
+    <div className={box}>
+      <p className="mb-1.5 text-xs font-semibold uppercase tracking-wide text-ink-muted">
+        {title} <span className="font-normal normal-case">({keys.length})</span>
+      </p>
+      <PermissionList keys={keys} describe={describe} faint={tone === 'missing'} />
+    </div>
+  );
+}
+
+function PermissionList({ keys, describe, faint }: { keys: readonly string[]; describe: Describe; faint?: boolean }) {
+  return (
+    <ul className="grid gap-1 sm:grid-cols-2">
+      {keys.map((k) => (
+        <li key={k} className={faint ? 'opacity-70' : undefined}>
+          <span className="font-mono text-xs text-ink">{k}</span>
+          {describe.get(k) && <span className="text-xs text-ink-muted"> — {describe.get(k)!.description}</span>}
+        </li>
+      ))}
+    </ul>
   );
 }
