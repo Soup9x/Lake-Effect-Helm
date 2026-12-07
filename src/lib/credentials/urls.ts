@@ -9,6 +9,7 @@
  * (src/lib/extension/lookup.ts), which is where matchUri() runs.
  */
 import { z } from 'zod';
+import { detectCatastrophicBacktracking } from '../flexible/schema-guard';
 
 export const URL_MATCH_MODES = ['base_domain', 'host', 'starts_with', 'exact', 'regex', 'never'] as const;
 export type UrlMatchMode = (typeof URL_MATCH_MODES)[number];
@@ -36,14 +37,25 @@ export function isUrlMatchMode(v: unknown): v is UrlMatchMode {
   return typeof v === 'string' && (URL_MATCH_MODES as readonly string[]).includes(v);
 }
 
-/** Why a pattern will not compile, or null when it will. */
+/**
+ * Why a pattern will not compile, or is shaped to backtrack catastrophically,
+ * or null when it is fine.
+ *
+ * A credential's pattern runs on the Helm server against every page address
+ * the browser extension asks about, so `(a+)+$` saved by anybody who can edit
+ * a login would stall the whole web process. The structural scan refuses the
+ * known shapes up front; the server's lookup also runs each pattern under a
+ * time limit (src/lib/credentials/regex-guard.ts) for the shapes it misses and
+ * for patterns saved before this check existed.
+ */
 export function regexProblem(pattern: string): string | null {
   try {
     new RegExp(pattern, 'i');
-    return null;
   } catch (e) {
     return e instanceof Error ? e.message : 'not a valid regular expression';
   }
+  const risky = detectCatastrophicBacktracking(pattern);
+  return risky ? `this pattern can take very long to check (${risky}); simplify it` : null;
 }
 
 /** For request bodies: trims, drops blank rows, refuses a regex that will not compile. */
@@ -102,6 +114,11 @@ export function uriHost(uri: string): string | null {
   return h ? h : null;
 }
 
+/** Runs a website's pattern against a page address. The server passes a time-limited one. */
+export type RegexTester = (re: RegExp, text: string) => boolean;
+
+const plainTest: RegexTester = (re, text) => re.test(text);
+
 /** Where a page is, as the server matches it. */
 export interface PageForMatch {
   /** The page address, as `new URL().href` normalised it. */
@@ -134,7 +151,11 @@ function compiled(pattern: string): RegExp | null {
  * or anything tighter, 'site' for another host under the same registrable
  * domain, null for no match.
  */
-export function matchUri(entry: CredentialUrl, page: PageForMatch): 'host' | 'site' | null {
+export function matchUri(
+  entry: CredentialUrl,
+  page: PageForMatch,
+  testRegex: RegexTester = plainTest,
+): 'host' | 'site' | null {
   switch (entry.match) {
     case 'never':
       return null;
@@ -167,17 +188,23 @@ export function matchUri(entry: CredentialUrl, page: PageForMatch): 'host' | 'si
       return u && u.href === page.href ? 'host' : null;
     }
     case 'regex': {
+      // An address longer than any real page is not worth a pattern's time.
+      if (page.href.length > MAX_URI_LENGTH) return null;
       const re = compiled(entry.uri);
-      return re?.test(page.href) ? 'host' : null;
+      return re && testRegex(re, page.href) ? 'host' : null;
     }
   }
 }
 
 /** The best match among a credential's websites. */
-export function matchUris(entries: readonly CredentialUrl[], page: PageForMatch): 'host' | 'site' | null {
+export function matchUris(
+  entries: readonly CredentialUrl[],
+  page: PageForMatch,
+  testRegex: RegexTester = plainTest,
+): 'host' | 'site' | null {
   let best: 'host' | 'site' | null = null;
   for (const e of entries) {
-    const m = matchUri(e, page);
+    const m = matchUri(e, page, testRegex);
     if (m === 'host') return 'host';
     if (m === 'site') best = 'site';
   }

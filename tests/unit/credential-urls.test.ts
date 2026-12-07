@@ -129,3 +129,31 @@ describe('websites in imports', () => {
     });
   });
 });
+
+describe('website patterns cannot stall the server', () => {
+  it('refuses catastrophic shapes on save and on import, keeps ordinary ones', async () => {
+    const { regexProblem } = await import('@/lib/credentials/urls');
+    expect(regexProblem('^(a+)+$')).toMatch(/very long/);
+    expect(regexProblem('^https://(\\w|\\d)*\\.acme\\.com')).toMatch(/very long/);
+    expect(regexProblem('^https://(.*\\.)?acme\\.com/.*$')).toBeNull();
+    expect(regexProblem('^https://[a-z]+\\.acme\\.com/app')).toBeNull();
+    expect(credentialUrlsSchema.safeParse([{ uri: '(a+)+$', match: 'regex' }]).success).toBe(false);
+    expect(parseUrlLines('[regex] (a+)+$')).toEqual([{ uri: '(a+)+$', match: 'never' }]);
+  });
+
+  it('the server-side tester gives up on a slow pattern instead of hanging', async () => {
+    const { guardedRegexTest, REGEX_BUDGET_MS } = await import('@/lib/credentials/regex-guard');
+    const slowUrl = `https://acme.com/${'a'.repeat(40)}!`;
+    const started = Date.now();
+    const how = matchUris([{ uri: '^https://acme\\.com/(a+)+$', match: 'regex' }], page(slowUrl), guardedRegexTest);
+    expect(how).toBeNull();
+    expect(Date.now() - started).toBeLessThan(REGEX_BUDGET_MS * 20);
+    // Remembered as slow: the next lookup does not pay the budget again.
+    const again = Date.now();
+    matchUris([{ uri: '^https://acme\\.com/(a+)+$', match: 'regex' }], page(slowUrl), guardedRegexTest);
+    expect(Date.now() - again).toBeLessThan(REGEX_BUDGET_MS);
+    // Ordinary patterns still match through it.
+    expect(matchUris([{ uri: '^https://[a-z]+\\.acme\\.com/app', match: 'regex' }],
+      page('https://eu.acme.com/app/1'), guardedRegexTest)).toBe('host');
+  });
+});

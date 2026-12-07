@@ -21,6 +21,7 @@
  * whose `_` would match any character.
  */
 import type { HelmTx } from '../db/client';
+import { guardedRegexTest } from '../credentials/regex-guard';
 import { matchUris, readCredentialUrls, type PageForMatch } from '../credentials/urls';
 import { mayFillElevated } from './policy';
 import type { Site } from './site';
@@ -187,13 +188,13 @@ export async function matchSite(tx: HelmTx, site: Site): Promise<ExtensionEntry[
 
   const clientMatches = ranked(
     clients.flatMap((r) => {
-      const how = r.rule ? 'host' : matchUris(readCredentialUrls(r.urls, r.url), page);
+      const how = r.rule ? 'host' : matchUris(readCredentialUrls(r.urls, r.url), page, guardedRegexTest);
       return how ? [{ ...r, exact: how === 'host' }] : [];
     }),
   );
   const personalMatches = ranked(
     personal.flatMap((r) => {
-      const how = matchUris(readCredentialUrls(r.urls, r.url), page);
+      const how = matchUris(readCredentialUrls(r.urls, r.url), page, guardedRegexTest);
       return how ? [{ ...r, exact: how === 'host' }] : [];
     }),
   );
