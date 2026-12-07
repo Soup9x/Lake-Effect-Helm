@@ -175,6 +175,20 @@ export const sentineloneThreat = pgTable('sentinelone_threat', {
 ]);
 
 /**
+ * Network sketch suggestions somebody dismissed, per client (1450). The
+ * suggestions themselves are computed on read (src/lib/network-sketch).
+ */
+export const networkSketchDismissal = pgTable('network_sketch_dismissal', {
+  tenantId: uuid('tenant_id').notNull(),
+  organizationId: uuid('organization_id').notNull(),
+  key: text('key').notNull(),
+  dismissedBy: uuid('dismissed_by'),
+  dismissedAt: tstz('dismissed_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.organizationId, t.key] }),
+]);
+
+/**
  * NinjaOne's locations and the site each became (1080). applied is what the
  * sync last wrote to the site, so a field somebody edited is left alone.
  */

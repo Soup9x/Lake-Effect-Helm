@@ -19,6 +19,8 @@ import { maxUploadBytes } from '@/lib/documents/limits';
 import { importSpecFor, templateFor } from '@/lib/import/specs';
 import { isClientRole } from '@/lib/ui/roles';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
+import { readNetworkSketch } from '@/lib/network-sketch/queries';
+import { NetworkSketch } from '@/components/network-sketch';
 
 export const dynamic = 'force-dynamic';
 
@@ -569,6 +571,18 @@ export default async function CategoryPage({
           ORDER BY lower(name)
         `)
     : [];
+  /*
+   * The network sketch (1450): suggested ranges and public IPs from what the
+   * client's machines report. Staff only (the reports live on
+   * external_identity, which client-side roles cannot read anyway), and a
+   * failure here must not take the Networks list down with it.
+   */
+  const networkSketch = canWrite && category.source === 'network' && view === 'all'
+    ? await withTenant(actorOf(identity), (tx) => readNetworkSketch(tx, organizationId)).catch((error: unknown) => {
+        console.error('network sketch failed', error);
+        return null;
+      })
+    : null;
   const base = `/organizations/${organizationId}`;
 
   const importSpec = importSpecFor(category.slug);
@@ -683,6 +697,14 @@ export default async function CategoryPage({
         Documents can also be shown as a grid (the List / Grid switch in
         the header). Everywhere else, and in List, the grid passes through.
       */}
+      {networkSketch && (
+        <NetworkSketch
+          organizationId={organizationId}
+          sketch={networkSketch.sketch}
+          sites={networkSketch.sites}
+          canWrite={canWrite}
+        />
+      )}
       <DocumentsLayoutSwitch
         enabled={category.source === 'attachment'}
         records={data.records}
