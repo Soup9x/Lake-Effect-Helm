@@ -91,3 +91,15 @@ export const helmWorkerHeartbeat = pgTable('helm_worker_heartbeat', {
   running: jsonb('running').notNull().default({}),
   lockedOut: jsonb('locked_out').notNull().default({}),
 });
+
+// 1430: the GitHub repository updates come from, set on the Updates page.
+export const helmUpdateSource = pgTable('helm_update_source', {
+  id: smallint('id').primaryKey().default(1),
+  repo: text('repo').notNull(),
+  previousRepo: text('previous_repo'),
+  setAt: tstz('set_at').notNull().defaultNow(),
+  setBy: uuid('set_by').references(() => appUser.id, { onDelete: 'set null' }),
+  state: text('state').notNull().default('pending'),
+  checkedAt: tstz('checked_at'),
+  error: text('error'),
+});

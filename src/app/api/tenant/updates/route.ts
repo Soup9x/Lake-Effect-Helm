@@ -1,6 +1,7 @@
 import { tenantRoute } from '@/lib/api/handler';
 import { getUpdateStatus } from '@/lib/updates/check';
 import { listUpdateRequests, readUpdater } from '@/lib/updates/requests';
+import { readSource } from '@/lib/updates/source';
 
 /**
  * Whether a newer Helm is on GitHub (src/lib/updates/check.ts), and the
@@ -13,20 +14,28 @@ import { listUpdateRequests, readUpdater } from '@/lib/updates/requests';
  * reason /api/health says nothing about versions.
  */
 export const GET = tenantRoute(
-  async ({ tx }) => ({
-    status: await getUpdateStatus(),
-    updater: await readUpdater(tx),
-    requests: await listUpdateRequests(tx),
-  }),
+  async ({ tx }) => {
+    const source = await readSource(tx);
+    return {
+      status: await getUpdateStatus({ repo: source.repo }),
+      updater: await readUpdater(tx),
+      requests: await listUpdateRequests(tx),
+      source,
+    };
+  },
   { permissions: ['tenant:write'] },
 );
 
 export const POST = tenantRoute(
-  async ({ tx }) => ({
-    status: await getUpdateStatus({ force: true }),
-    updater: await readUpdater(tx),
-    requests: await listUpdateRequests(tx),
-  }),
+  async ({ tx }) => {
+    const source = await readSource(tx);
+    return {
+      status: await getUpdateStatus({ force: true, repo: source.repo }),
+      updater: await readUpdater(tx),
+      requests: await listUpdateRequests(tx),
+      source,
+    };
+  },
   { permissions: ['tenant:write'] },
 );
 

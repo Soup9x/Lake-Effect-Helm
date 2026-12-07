@@ -7,6 +7,7 @@ import { UpdatesCard } from '@/components/updates-card';
 import { UpdatesTabs } from '@/components/updates-tabs';
 import { getUpdateStatus } from '@/lib/updates/check';
 import { listUpdateRequests, readUpdater } from '@/lib/updates/requests';
+import { readRepo, readSource } from '@/lib/updates/source';
 
 /**
  * Administration → Updates: this build against the newest Helm on GitHub, and
@@ -15,12 +16,13 @@ import { listUpdateRequests, readUpdater } from '@/lib/updates/requests';
  */
 export default async function UpdatesSettingsPage() {
   const identity = await getServerIdentity();
-  // GitHub first, outside the transaction: a slow answer must not hold a
-  // pooled connection open.
-  const status = await getUpdateStatus();
+  // GitHub outside the transaction: a slow answer must not hold a pooled
+  // connection open. Which repository to ask is a quick read first.
+  const repo = await withTenant(actorOf(identity), (tx) => readRepo(tx));
+  const status = await getUpdateStatus({ repo });
   const snapshot = await withTenant(actorOf(identity), async (tx, session) =>
     session.permissions.includes('tenant:write')
-      ? { status, updater: await readUpdater(tx), requests: await listUpdateRequests(tx) }
+      ? { status, updater: await readUpdater(tx), requests: await listUpdateRequests(tx), source: await readSource(tx) }
       : null);
 
   return (
