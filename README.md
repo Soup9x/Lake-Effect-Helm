@@ -455,4 +455,19 @@ In short:
 
 ## License
 
-Proprietary. See [LICENSE](LICENSE).
+Helm is fair source, under the [Functional Source License 1.1, Apache 2.0
+Future License](LICENSE) (FSL-1.1-ALv2), copyright Havron Technology LLC.
+
+- **You may** read, run, modify and self-host Helm, including for your MSP's
+  work for its own clients, and share changes under the same terms.
+- **You may not** offer Helm, or something substantially like it, to others as
+  a commercial product or hosted service.
+- **Two years after each release**, that release also becomes available under
+  the [Apache License 2.0](https://www.apache.org/licenses/LICENSE-2.0), with no
+  restriction on competing use.
+
+The "Helm" name and logo are not licensed for use beyond saying where the
+software came from. Third-party dependencies keep their own licences. For a
+commercial licence, contact Havron Technology.
+
+Security problems: see [SECURITY.md](SECURITY.md).
