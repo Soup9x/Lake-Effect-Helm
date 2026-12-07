@@ -17,7 +17,7 @@
  * either name, and sorts by name or device count. All of it in the browser:
  * the whole list is already here.
  */
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Loader2, RefreshCw, ShieldCheck } from 'lucide-react';
 import { Button } from './ui/button';
@@ -32,6 +32,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { ACTION1_REGIONS } from '@/lib/action1/client';
 import type { Action1Settings } from '@/lib/action1/queries';
 import { SyncWaitingNotice } from './sync-waiting-notice';
+import { SyncActivity, isOpenRun, useLiveSync } from './sync-activity';
 import { RetireIntegrationSection } from './retire-integration';
 
 interface OrganizationOption {
@@ -197,18 +198,10 @@ export function Action1SettingsCard({
     setSettings((s) => ({ ...s, connection: result.value.connection, runs: result.value.runs, worker: result.value.worker }));
   }, []);
 
-  // While a run is queued or running, keep the table current: every 10 seconds, for at most 20 minutes.
-  const open = settings.runs.some((r) => r.status === 'queued' || r.status === 'running');
-  useEffect(() => {
-    if (!open) return;
-    let polls = 0;
-    const timer = setInterval(() => {
-      polls += 1;
-      if (polls > 120) clearInterval(timer);
-      void refreshRuns();
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [open, refreshRuns]);
+  // While a run is waiting or running, the card re-reads itself every few
+  // seconds and says so (SyncActivity), so nobody refreshes or presses again.
+  const open = settings.runs.some((r) => isOpenRun(r.status));
+  useLiveSync(open, refreshRuns);
 
   async function syncNow() {
     setSyncBusy(true);
@@ -216,7 +209,8 @@ export function Action1SettingsCard({
     try {
       const result = await apiFetch('/api/integrations/action1/sync', { method: 'POST' });
       setMappingFeedback(result.ok
-        ? { ok: true, message: 'Queued. It is listed under Recent runs and starts within a minute.' }
+        // Success needs no words here: the live status below takes over.
+        ? null
         : { ok: false, message: result.message });
       if (result.ok) await refreshRuns();
     } finally {
@@ -363,9 +357,10 @@ export function Action1SettingsCard({
                     </Button>
                   )}
                   <Button variant="secondary" size="sm" onClick={syncNow}
-                    disabled={syncBusy || !connection.syncEnabled || mappingDirty}>
-                    {syncBusy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
-                    Sync now
+                    disabled={syncBusy || open || !connection.syncEnabled || mappingDirty}
+                    title={open ? 'A sync is already waiting or running' : undefined}>
+                    {syncBusy || open ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+                    {open ? 'Syncing…' : 'Sync now'}
                   </Button>
                 </div>
               )}
@@ -442,7 +437,10 @@ export function Action1SettingsCard({
         )}
 
         {connection && (
-          <SyncWaitingNotice worker={settings.worker} jobName="action1.sync" runs={settings.runs} label="Action1" />
+          <>
+            <SyncActivity runs={settings.runs} />
+            <SyncWaitingNotice worker={settings.worker} jobName="action1.sync" runs={settings.runs} label="Action1" />
+          </>
         )}
 
         <RecentRunsTable runs={settings.runs} />

@@ -41,7 +41,6 @@ export function SyncWaitingNotice({
 
   let headline: string;
   let detail: string;
-  let restart = true;
   switch (reason.kind) {
     case 'never':
       headline = 'Helm’s background worker has not checked in since this update was installed.';
@@ -63,12 +62,20 @@ export function SyncWaitingNotice({
       headline = `Another Helm worker process has held the ${label} sync since ${formatDateTime(reason.since)}.`;
       detail = 'Usually a second worker left running, such as a one-off run that never exited. List the containers, stop the extra one, or restart the worker.';
       break;
+    case 'waiting':
+      headline = `The ${label} sync has been waiting ${plural(reason.minutes, 'minute')} for the worker to have a free slot.`;
+      detail = reason.others.length > 0
+        ? 'The worker runs only a few jobs at once, and the ones below hold every slot. One running far longer than the rest is stuck: check the log, then restart the worker.'
+        : 'The worker runs only a few jobs at once. If this does not clear in a few minutes, check the log, then restart the worker.';
+      break;
     case 'not-picked-up':
       headline = `Queued ${plural(reason.minutes, 'minute')} ago and not picked up, although the worker is running.`;
-      detail = 'The worker does not see this connection as due. Its log at debug level says why.';
-      restart = false;
+      detail = reason.others.length > 0
+        ? 'The worker has not started this sync. These jobs are running now; one running far longer than the rest may be holding things up.'
+        : 'The worker has not started this sync and is not busy with anything else. Its log says why.';
       break;
   }
+  const others = reason.kind === 'waiting' || reason.kind === 'not-picked-up' ? reason.others : [];
 
   return (
     <div role="alert" className="space-y-2 rounded-md border border-warning/40 bg-warning/10 p-3 text-sm">
@@ -76,12 +83,25 @@ export function SyncWaitingNotice({
         <TriangleAlert className="mt-0.5 size-4 shrink-0" aria-hidden /> {headline}
       </p>
       <p className="text-ink-muted">{detail}</p>
+      {others.length > 0 && (
+        <div className="text-ink-muted">
+          <p className="text-xs font-medium">Running in the worker now</p>
+          <ul className="mt-1 space-y-0.5 text-xs">
+            {others.map((job) => (
+              <li key={job.name}>
+                <span className="font-mono text-ink">{job.name}</span>
+                {' '}for {plural(job.minutes, 'minute')} (since {formatDateTime(job.since)})
+              </li>
+            ))}
+          </ul>
+        </div>
+      )}
       <details className="text-ink-muted">
         <summary className="cursor-pointer text-xs">Commands to run on the Helm server</summary>
         <div className="mt-2 space-y-1">
           <Command>{`cd ${HOST_DIR}\nsudo docker compose ps\nsudo docker compose logs --since 2h worker | tail -n 200`}</Command>
-          {restart && <Command>{'sudo docker compose restart worker'}</Command>}
-          {!restart && <Command>{'sudo docker compose run --rm -e HELM_LOG_LEVEL=debug worker node dist/worker.mjs --once'}</Command>}
+          <Command>{'sudo docker compose restart worker'}</Command>
+          {reason.kind === 'not-picked-up' && <Command>{'sudo docker compose run --rm -e HELM_LOG_LEVEL=debug worker node dist/worker.mjs --once'}</Command>}
         </div>
       </details>
     </div>

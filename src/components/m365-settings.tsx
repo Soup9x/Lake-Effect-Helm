@@ -4,7 +4,7 @@
  * Microsoft 365 (0990): which clients' tenants are connected, what each has
  * imported, and the form that connects one.
  */
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Cloud, Loader2, Plus, RefreshCw, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -18,6 +18,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { GRAPH_PERMISSIONS, GROUP_PERMISSION } from '@/lib/m365/client';
 import type { M365Connection } from '@/lib/m365/queries';
 import { RecentRunsTable, type SyncRunRow } from './sync-runs-table';
+import { SyncActivity, isOpenRun, useLiveSync } from './sync-activity';
 
 interface OrganizationOption {
   id: string;
@@ -162,26 +163,32 @@ export function M365SettingsCard({
   }
 
   /** Re-reads the connections and their runs, so a queued or finished run shows without reloading the page. */
+  const reload = useCallback(async () => {
+    const result = await apiFetch<{ connections: M365Connection[]; runs: SyncRunRow[] }>('/api/integrations/m365');
+    if (result.ok) {
+      setConnections(result.value.connections);
+      setRuns(result.value.runs);
+    }
+  }, []);
+
   async function refresh() {
     setRefreshing(true);
     try {
-      const result = await apiFetch<{ connections: M365Connection[]; runs: SyncRunRow[] }>('/api/integrations/m365');
-      if (result.ok) {
-        setConnections(result.value.connections);
-        setRuns(result.value.runs);
-      }
+      await reload();
     } finally {
       setRefreshing(false);
     }
   }
 
+  // While any client's run is waiting or running, re-read every few seconds.
+  const anyOpen = connections.some((c) => isOpenRun(c.lastRun?.status)) || runs.some((r) => isOpenRun(r.status));
+  useLiveSync(anyOpen, reload);
+
   async function syncNow(c: M365Connection) {
     setRowBusy(c.id);
     try {
       const result = await apiFetch(`/api/integrations/m365/${c.id}/sync`, { method: 'POST' });
-      setNotice(result.ok
-        ? { ok: true, message: `${c.organizationName}: queued. It is listed under Recent runs and starts within a minute.` }
-        : { ok: false, message: result.message });
+      setNotice(result.ok ? null : { ok: false, message: result.message });
       if (result.ok) await refresh();
     } finally {
       setRowBusy(null);
@@ -277,9 +284,16 @@ export function M365SettingsCard({
                     {c.tenantName && <span className="block font-mono text-xs text-ink-faint">{c.tenant}</span>}
                   </TableCell>
                   <TableCell>
-                    <Badge tone={c.lastRun?.status === 'partial' && c.status === 'active' ? 'warning' : status.tone}>
-                      {c.lastRun?.status === 'partial' && c.status === 'active' ? 'Partly syncing' : status.label}
-                    </Badge>
+                    {isOpenRun(c.lastRun?.status) ? (
+                      <Badge tone="brand">
+                        <Loader2 className="size-3 animate-spin" aria-hidden />
+                        {c.lastRun?.status === 'running' ? 'Syncing…' : 'Waiting to start'}
+                      </Badge>
+                    ) : (
+                      <Badge tone={c.lastRun?.status === 'partial' && c.status === 'active' ? 'warning' : status.tone}>
+                        {c.lastRun?.status === 'partial' && c.status === 'active' ? 'Partly syncing' : status.label}
+                      </Badge>
+                    )}
                     {problem && <span className="mt-1 block max-w-sm text-xs text-ink-muted">{problem}</span>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{c.syncUsers ? c.contacts : '—'}</TableCell>
@@ -292,8 +306,10 @@ export function M365SettingsCard({
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button variant="ghost" size="sm" onClick={() => syncNow(c)}
-                          disabled={rowBusy === c.id || !c.syncEnabled} aria-label={`Sync ${c.organizationName} now`}>
-                          {rowBusy === c.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+                          disabled={rowBusy === c.id || isOpenRun(c.lastRun?.status) || !c.syncEnabled}
+                          aria-label={`Sync ${c.organizationName} now`}
+                          title={isOpenRun(c.lastRun?.status) ? 'A sync is already waiting or running' : undefined}>
+                          {rowBusy === c.id || isOpenRun(c.lastRun?.status) ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => openEdit(c)}>Edit</Button>
                         <Button variant="ghost" size="sm" onClick={() => remove(c)} disabled={rowBusy === c.id}
@@ -314,6 +330,7 @@ export function M365SettingsCard({
         {connections.length > 0 && (
           runs.length > 0 ? (
             <div className="space-y-2">
+              <SyncActivity runs={runs} label={runs.find((r) => isOpenRun(r.status))?.clientName} />
               <RecentRunsTable runs={runs} showClient />
               <div className="flex justify-end">
                 <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing}>

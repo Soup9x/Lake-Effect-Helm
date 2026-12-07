@@ -37,6 +37,31 @@ describe('why a sync is not starting', () => {
   });
 
   it('says plainly when the worker is fine but has not picked the request up', () => {
-    expect(waitingReason(worker(), 'ninja.sync', queued(6))).toEqual({ kind: 'not-picked-up', minutes: 6 });
+    expect(waitingReason(worker(), 'ninja.sync', queued(6))).toEqual({ kind: 'not-picked-up', minutes: 6, others: [] });
+  });
+
+  it('says a due job is waiting for a slot, and what holds them, longest first', () => {
+    const w = worker({
+      running: {
+        'sentinelone.sync': { since: ago(12), phase: 'waiting' },
+        'external.checks': { since: ago(3), phase: 'running' },
+        'notifications.deliver': { since: ago(700), phase: 'connecting' },
+        'action1.sync': { since: ago(11), phase: 'waiting' },
+      },
+    });
+    expect(waitingReason(w, 'sentinelone.sync', queued(10))).toEqual({
+      kind: 'waiting', since: ago(12), minutes: 12,
+      others: [
+        { name: 'notifications.deliver', since: ago(700), minutes: 700 },
+        { name: 'external.checks', since: ago(3), minutes: 3 },
+      ],
+    });
+  });
+
+  it('lists what the worker is running when it has not picked a request up', () => {
+    const w = worker({ running: { 'm365.sync': { since: ago(2), phase: 'running' } } });
+    expect(waitingReason(w, 'sentinelone.sync', queued(10))).toMatchObject({
+      kind: 'not-picked-up', others: [{ name: 'm365.sync', minutes: 2 }],
+    });
   });
 });
