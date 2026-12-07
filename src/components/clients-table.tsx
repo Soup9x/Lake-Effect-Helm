@@ -25,6 +25,7 @@
  */
 import { useCallback, useMemo, useState } from 'react';
 import Link from 'next/link';
+import { ClientFilters } from './client-filters';
 import { FilterToolbar } from './shell/filter-toolbar';
 import { ColumnMenu, useHiddenColumns, type ColumnChoice } from './shell/column-menu';
 import { DataTable, type Column, type GridRow } from './shell/data-table';
@@ -65,6 +66,7 @@ export function ClientsTable({
   canWrite,
   canDelete,
   archived,
+  archivedCount,
 }: {
   clients: readonly ClientRow[];
   /** From the URL, owned by FilterToolbar. */
@@ -72,6 +74,8 @@ export function ClientsTable({
   canWrite: boolean;
   canDelete: boolean;
   archived: boolean;
+  /** How many clients sit in the archive, for the Archived button. */
+  archivedCount: number;
 }) {
   const { hidden, toggle, reset } = useHiddenColumns('clients');
   const [selected, setSelected] = useState<string[]>([]);
@@ -237,7 +241,11 @@ export function ClientsTable({
       <FilterToolbar
         shown={shown}
         total={rows.length}
-        placeholder="Filter clients by name, type, status or tag..."
+        placeholder="Search clients by name, type or tag..."
+        // The Archived button in `filters` replaces the generic checkbox: it
+        // carries the count, and it is the same control on both sides.
+        showArchivedToggle={false}
+        filters={<ClientFilters archived={archived} archivedCount={archivedCount} />}
         columnMenu={
           <ColumnMenu columns={choices} hidden={hidden} onToggle={toggle} onReset={reset} />
         }

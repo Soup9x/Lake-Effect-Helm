@@ -181,8 +181,13 @@ export interface RuntimeOptions {
 /** What the runtime is doing right now, for the heartbeat. */
 export interface RuntimeSnapshot {
   readonly startedAt: Date;
-  /** Job name → when it started (or began waiting for a database connection). */
-  readonly running: Record<string, { since: string; phase: 'connecting' | 'running' }>;
+  /**
+   * Job name → when it started (or began waiting for a database connection).
+   * A job that is due but has no free slot, because maxConcurrent jobs are
+   * already running, is here too with phase 'waiting', so a card can say what
+   * it is waiting behind.
+   */
+  readonly running: Record<string, { since: string; phase: 'waiting' | 'connecting' | 'running' }>;
   /** Job name → when another process first held its lock, for as long as it still does. */
   readonly lockedOut: Record<string, string>;
 }
@@ -199,12 +204,16 @@ interface JobState {
   lockedOutSince: number;
   /** When "still running" / "lock held elsewhere" was last logged, so it is said every so often, not every tick. */
   lastWarnedAt: number;
+  /** When this job was first due with every slot taken; 0 when it is not waiting. */
+  waitingSince: number;
 }
 
 /** A job running longer than this is worth a warning in the log. */
 const LONG_RUN_MS = 30 * 60 * 1000;
 /** A lock held elsewhere for longer than this is worth a warning. */
 const LOCKED_OUT_WARN_MS = 10 * 60 * 1000;
+/** A due job kept from starting this long, for want of a free slot, is worth a warning. */
+const WAITING_WARN_MS = 10 * 60 * 1000;
 
 export class WorkerRuntime {
   readonly #jobs: Job[];
@@ -242,7 +251,7 @@ export class WorkerRuntime {
     for (const job of jobs) {
       this.#state.set(job.name, {
         lastRunAt: 0, running: false, consecutiveFailures: 0,
-        startedAt: 0, phase: 'connecting', lockedOutSince: 0, lastWarnedAt: 0,
+        startedAt: 0, phase: 'connecting', lockedOutSince: 0, lastWarnedAt: 0, waitingSince: 0,
       });
     }
   }
@@ -277,11 +286,25 @@ export class WorkerRuntime {
       // Before starting this tick's jobs, so it shows what carried over from
       // earlier ticks rather than every job it just launched.
       this.#beat();
-      for (const job of this.#jobs) {
+      // Longest overdue first. In list order, the jobs at the top took every
+      // slot that freed up, and the ones at the bottom (the newest syncs) could
+      // wait for hours while a few others were stuck: a SentinelOne Sync now
+      // sat "waiting to start" with the worker otherwise healthy (2026-12-07).
+      const now = Date.now();
+      const due = this.#jobs
+        .filter((job) => this.#due(job))
+        .map((job, index) => ({ job, index, overdue: now - this.#state.get(job.name)!.lastRunAt - job.everyMs }))
+        .sort((a, b) => b.overdue - a.overdue || a.index - b.index);
+      for (const { job } of due) {
+        const state = this.#state.get(job.name)!;
         // Full: the rest wait for a later tick. lastRunAt is untouched, so a
         // job skipped here is still due and starts as soon as a slot frees.
-        if (!this.#due(job)) continue;
-        if (this.#inFlight.size >= this.#maxConcurrent) break;
+        if (this.#inFlight.size >= this.#maxConcurrent) {
+          if (!state.waitingSince) state.waitingSince = now;
+          this.#warnWaiting(job, state, now);
+          continue;
+        }
+        state.waitingSince = 0;
         void this.#track(this.#runJob(job, false));
       }
     };
@@ -389,12 +412,28 @@ export class WorkerRuntime {
     }
   }
 
+  /** Says, every so often, that a due job cannot start and what holds every slot. */
+  #warnWaiting(job: Job, state: JobState, now: number): void {
+    if (now - state.waitingSince < WAITING_WARN_MS || now - state.lastWarnedAt < WAITING_WARN_MS) return;
+    state.lastWarnedAt = now;
+    const holding = [...this.#state]
+      .filter(([, s]) => s.running)
+      .map(([name, s]) => `${name} (${Math.round((now - s.startedAt) / 60_000)} min)`);
+    this.#log.warn('due but not started: every slot is taken', {
+      job: job.name,
+      since: new Date(state.waitingSince).toISOString(),
+      maxConcurrent: this.#maxConcurrent,
+      running: holding,
+    });
+  }
+
   /** What the runtime is doing now. */
   snapshot(): RuntimeSnapshot {
     const running: RuntimeSnapshot['running'] = {};
     const lockedOut: Record<string, string> = {};
     for (const [name, state] of this.#state) {
       if (state.running) running[name] = { since: new Date(state.startedAt).toISOString(), phase: state.phase };
+      else if (state.waitingSince) running[name] = { since: new Date(state.waitingSince).toISOString(), phase: 'waiting' };
       if (state.lockedOutSince) lockedOut[name] = new Date(state.lockedOutSince).toISOString();
     }
     return { startedAt: this.#startedAt, running, lockedOut };
