@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { LAYOUT_MAX, WIDGET_KEYS } from './widgets';
+import { COLUMNS, HEIGHTS, LAYOUT_MAX, WIDGET_KEYS } from './widgets';
 
 /**
  * A dashboard layout as a request body, shared by the personal route and the
@@ -18,6 +18,16 @@ export const layoutSchema = z.object({
   widgets: keys('widgets'),
   /** Optional so an older client that only sends `widgets` keeps working. */
   wide: keys('wide').optional(),
+  /**
+   * Column and height per widget (1420). Optional for the same reason; when
+   * present it decides the widths and `wide` is derived from it.
+   */
+  placement: z
+    .partialRecord(
+      z.enum(WIDGET_KEYS),
+      z.object({ col: z.enum(COLUMNS), height: z.enum(HEIGHTS) }).strict(),
+    )
+    .optional(),
 });
 
 export type LayoutBody = z.infer<typeof layoutSchema>;

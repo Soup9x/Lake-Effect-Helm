@@ -58,6 +58,8 @@ export const userDashboard = pgTable('user_dashboard', {
   widgets: jsonb('widgets').notNull().$type<string[]>(),
   /** Widget keys set to full width (1230). NULL: never chosen, each widget's default. */
   wide: jsonb('wide').$type<string[]>(),
+  /** Column and height per widget (1420). NULL: never chosen, placed from `wide`. */
+  placement: jsonb('placement').$type<Record<string, { col: string; height: string }>>(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 }, (t) => [
   primaryKey({ columns: [t.tenantId, t.userId] }),
@@ -72,6 +74,7 @@ export const tenantDashboardDefault = pgTable('tenant_dashboard_default', {
   tenantId: uuid('tenant_id').primaryKey().references(() => tenant.id, { onDelete: 'cascade' }),
   widgets: jsonb('widgets').notNull().$type<string[]>(),
   wide: jsonb('wide').$type<string[]>(),
+  placement: jsonb('placement').$type<Record<string, { col: string; height: string }>>(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
   updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
 });

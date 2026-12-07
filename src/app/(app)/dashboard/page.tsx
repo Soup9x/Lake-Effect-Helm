@@ -6,7 +6,9 @@ import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { Card, CardContent } from '@/components/ui/card';
-import { DashboardCustomise } from '@/components/dashboard-customise';
+import {
+  DashboardBoard, DashboardEditToggle, DashboardLayoutProvider,
+} from '@/components/dashboard-board';
 import {
   ActivityWidget, ClientHealthWidget, ExpirationsWidget, FavoritesWidget, RecentlyViewedWidget,
   type ActivityRow, type ClientHealthRow, type UpcomingRow,
@@ -253,10 +255,6 @@ export default async function DashboardPage() {
     reasons: row.reasons,
   }));
 
-  // Two columns of widgets; each person chooses which span the whole row,
-  // starting from each widget's own default (DEFAULT_WIDE).
-  const wide = new Set<WidgetKey>(layout.wide);
-
   function render(key: WidgetKey) {
     switch (key) {
       case 'favorites':
@@ -324,18 +322,24 @@ export default async function DashboardPage() {
     }
   }
 
+  // Rendered here, on the server, and handed to the board, which only decides
+  // where each one goes (1420).
+  const nodes: Partial<Record<WidgetKey, React.ReactNode>> = {};
+  for (const key of layout.widgets) {
+    const node = render(key);
+    if (node) nodes[key] = node;
+  }
+
   return (
-    <>
+    <DashboardLayoutProvider
+      layout={{ widgets: layout.widgets, placement: layout.placement }}
+      source={layout.source}
+      teamDefault={teamDefault ? { set: teamDefault.set } : null}
+    >
       <PageHeader
         title={identity.tenantName}
         description="Everything that needs attention, across every client."
-        actions={
-          <DashboardCustomise
-            layout={{ widgets: layout.widgets, wide: layout.wide }}
-            source={layout.source}
-            teamDefault={teamDefault ? { ...teamDefault.layout, set: teamDefault.set } : null}
-          />
-        }
+        actions={<DashboardEditToggle />}
       />
       <PageBody>
         {/*
@@ -388,21 +392,9 @@ export default async function DashboardPage() {
           />
         </div>
 
-        {layout.widgets.length === 0 ? (
-          <p className="rounded-[--radius-card] border border-dashed border-border px-4 py-8 text-center text-sm text-ink-muted">
-            No widgets on your dashboard. Customise adds them back.
-          </p>
-        ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {layout.widgets.map((key) => (
-              <div key={key} className={wide.has(key) ? 'lg:col-span-2' : undefined}>
-                {render(key)}
-              </div>
-            ))}
-          </div>
-        )}
+        <DashboardBoard nodes={nodes} />
       </PageBody>
-    </>
+    </DashboardLayoutProvider>
   );
 }
 

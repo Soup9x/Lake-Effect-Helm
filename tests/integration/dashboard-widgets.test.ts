@@ -41,7 +41,10 @@ const request = (url: string, method = 'GET', payload?: unknown) =>
     }),
   );
 
-interface LayoutBody { widgets: string[]; wide: string[]; source?: string }
+interface LayoutBody {
+  widgets: string[]; wide: string[]; source?: string;
+  placement: Record<string, { col: string; height: string }>;
+}
 const json = async (response: Response) => (await response.json()) as LayoutBody;
 const myLayout = async () => json(await getDashboard(request('/api/workspace/dashboard')));
 
@@ -113,6 +116,71 @@ describe('widget widths', () => {
   });
 });
 
+describe('columns and heights (1420)', () => {
+  it('places a layout saved before 1420 the way the old grid showed it', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    await su((sql) => sql`
+      UPDATE user_dashboard SET widgets = '["favorites","recently_viewed","expirations","my_tasks"]',
+             wide = '["expirations"]', placement = NULL
+      WHERE user_id = ${IDS.admin1}::uuid`);
+    const layout = await myLayout();
+    expect(layout.placement).toEqual({
+      favorites: { col: 'left', height: 'auto' },
+      recently_viewed: { col: 'right', height: 'auto' },
+      expirations: { col: 'full', height: 'auto' },
+      my_tasks: { col: 'left', height: 'auto' },
+    });
+  });
+
+  it('stores a column and height per widget, and derives the widths from it', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const saved = await putDashboard(request('/api/workspace/dashboard', 'PUT', {
+      widgets: ['sentinelone_threats', 'device_attention', 'my_tasks', 'favorites'],
+      wide: [],
+      placement: {
+        sentinelone_threats: { col: 'left', height: 'large' },
+        device_attention: { col: 'right', height: 'small' },
+        my_tasks: { col: 'right', height: 'auto' },
+        favorites: { col: 'full', height: 'medium' },
+        expirations: { col: 'full', height: 'auto' },
+      },
+    }));
+    expect(saved.status).toBe(200);
+    const layout = await myLayout();
+    expect(layout.wide).toEqual(['favorites']);
+    expect(layout.placement).toEqual({
+      sentinelone_threats: { col: 'left', height: 'large' },
+      device_attention: { col: 'right', height: 'small' },
+      my_tasks: { col: 'right', height: 'auto' },
+      favorites: { col: 'full', height: 'medium' },
+    });
+  });
+
+  it('keeps columns and heights when an older client changes only a width', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    await putDashboard(request('/api/workspace/dashboard', 'PUT', {
+      widgets: ['sentinelone_threats', 'device_attention', 'my_tasks', 'favorites'],
+      wide: ['favorites', 'my_tasks'],
+    }));
+    const layout = await myLayout();
+    expect(layout.placement.sentinelone_threats).toEqual({ col: 'left', height: 'large' });
+    expect(layout.placement.device_attention).toEqual({ col: 'right', height: 'small' });
+    expect(layout.placement.my_tasks?.col).toBe('full');
+  });
+
+  it('refuses an unknown column or height', async () => {
+    asUser(IDS.admin1, 'admin@northwind.test');
+    const bad = await putDashboard(request('/api/workspace/dashboard', 'PUT', {
+      widgets: ['favorites'],
+      placement: { favorites: { col: 'middle', height: 'auto' } },
+    }));
+    expect(bad.status).toBe(400);
+    await expect(su((sql) => sql`
+      UPDATE user_dashboard SET placement = '{"favorites":{"col":"left","height":"huge"}}'
+      WHERE user_id = ${IDS.admin1}::uuid`)).rejects.toThrow(/placement_valid/);
+  });
+});
+
 describe('the team default', () => {
   const teamLayout = { widgets: ['integration_health', 'device_attention'], wide: ['device_attention'] };
 
@@ -132,7 +200,7 @@ describe('the team default', () => {
     )).status).toBe(200);
 
     asUser(IDS.tech1, 'tech1@northwind.test');
-    expect(await myLayout()).toEqual({ ...teamLayout, source: 'tenant' });
+    expect(await myLayout()).toMatchObject({ ...teamLayout, source: 'tenant' });
 
     asUser(IDS.acmeAdmin, 'it@acme.test');
     expect((await myLayout()).source).toBe('tenant');
@@ -149,7 +217,7 @@ describe('the team default', () => {
     expect((await myLayout()).source).toBe('personal');
 
     const reset = await json(await deleteDashboard(request('/api/workspace/dashboard', 'DELETE')));
-    expect(reset).toEqual({ ...teamLayout, source: 'tenant' });
+    expect(reset).toMatchObject({ ...teamLayout, source: 'tenant' });
   });
 
   it('can be cleared, back to Helm’s own', async () => {

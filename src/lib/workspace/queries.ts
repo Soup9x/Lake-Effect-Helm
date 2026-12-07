@@ -9,7 +9,7 @@
  */
 import type { HelmTx } from '../db/client';
 import {
-  builtInLayout, readLayout, readWide, type DashboardLayout,
+  builtInLayout, readLayout, readPlacement, readWide, wideOf, type DashboardLayout,
 } from './widgets';
 
 export interface FavoriteClient {
@@ -246,13 +246,10 @@ export interface ResolvedLayout extends DashboardLayout {
  */
 export async function getLayout(tx: HelmTx): Promise<ResolvedLayout> {
   // Personal RLS: this can only be the caller's own row.
-  const [row] = await tx<{ widgets: unknown; wide: unknown }[]>`
-    SELECT widgets, wide FROM user_dashboard
+  const [row] = await tx<{ widgets: unknown; wide: unknown; placement: unknown }[]>`
+    SELECT widgets, wide, placement FROM user_dashboard
   `;
-  if (row) {
-    const widgets = readLayout(row.widgets);
-    return { widgets, wide: readWide(row.wide, widgets), source: 'personal' };
-  }
+  if (row) return { ...resolve(row), source: 'personal' };
   const team = await readTenantDashboardDefault(tx);
   return { ...team.layout, source: team.set ? 'tenant' : 'built_in' };
 }
@@ -264,12 +261,30 @@ export interface TenantDashboardDefault {
 }
 
 export async function readTenantDashboardDefault(tx: HelmTx): Promise<TenantDashboardDefault> {
-  const [row] = await tx<{ widgets: unknown; wide: unknown }[]>`
-    SELECT widgets, wide FROM tenant_dashboard_default
+  const [row] = await tx<{ widgets: unknown; wide: unknown; placement: unknown }[]>`
+    SELECT widgets, wide, placement FROM tenant_dashboard_default
   `;
   if (!row) return { layout: builtInLayout(), set: false };
+  return { layout: resolve(row), set: true };
+}
+
+/** A stored row as a layout. Placement (1420) wins; `wide` places older rows. */
+function resolve(row: { widgets: unknown; wide: unknown; placement: unknown }): DashboardLayout {
   const widgets = readLayout(row.widgets);
-  return { layout: { widgets, wide: readWide(row.wide, widgets) }, set: true };
+  const placement = readPlacement(row.placement, widgets, readWide(row.wide, widgets));
+  return { widgets, wide: wideOf(widgets, placement), placement };
+}
+
+/**
+ * The layout as it will be stored: placement only for widgets on it, filled
+ * in for any it does not mention, and `wide` derived from it so the two can
+ * never disagree.
+ */
+export function normaliseLayout(layout: DashboardLayout): DashboardLayout {
+  const placement = readPlacement(
+    layout.placement, layout.widgets, layout.wide.filter((key) => layout.widgets.includes(key)),
+  );
+  return { widgets: layout.widgets, wide: wideOf(layout.widgets, placement), placement };
 }
 
 /**
@@ -287,17 +302,18 @@ export async function readTenantDashboardDefault(tx: HelmTx): Promise<TenantDash
  * a test that goes through the route rather than the SQL.
  */
 export async function setLayout(tx: HelmTx, layout: DashboardLayout): Promise<DashboardLayout> {
-  // Only the full-width keys that are actually on the layout: a removed widget
-  // does not keep a width somebody can no longer see or change.
-  const wide = layout.wide.filter((key) => layout.widgets.includes(key));
+  // Only the keys actually on the layout: a removed widget does not keep a
+  // width or a column somebody can no longer see or change.
+  const { widgets, wide, placement } = normaliseLayout(layout);
   await tx`
-    INSERT INTO user_dashboard (tenant_id, user_id, widgets, wide)
+    INSERT INTO user_dashboard (tenant_id, user_id, widgets, wide, placement)
     VALUES (helm.current_tenant_id(), helm.current_actor_id(),
-            ${tx.json(layout.widgets)}::jsonb, ${tx.json(wide)}::jsonb)
+            ${tx.json(widgets)}::jsonb, ${tx.json(wide)}::jsonb, ${tx.json(placement as never)}::jsonb)
     ON CONFLICT (tenant_id, user_id)
-      DO UPDATE SET widgets = EXCLUDED.widgets, wide = EXCLUDED.wide
+      DO UPDATE SET widgets = EXCLUDED.widgets, wide = EXCLUDED.wide,
+                    placement = EXCLUDED.placement
   `;
-  return { widgets: layout.widgets, wide };
+  return { widgets, wide, placement };
 }
 
 /** Forget this person's arrangement, so they see the team default again. */
@@ -312,15 +328,16 @@ export async function setTenantDashboardDefault(
   layout: DashboardLayout,
   actorId: string,
 ): Promise<DashboardLayout> {
-  const wide = layout.wide.filter((key) => layout.widgets.includes(key));
+  const { widgets, wide, placement } = normaliseLayout(layout);
   await tx`
-    INSERT INTO tenant_dashboard_default (tenant_id, widgets, wide, updated_by)
-    VALUES (helm.current_tenant_id(), ${tx.json(layout.widgets)}::jsonb,
-            ${tx.json(wide)}::jsonb, ${actorId}::uuid)
+    INSERT INTO tenant_dashboard_default (tenant_id, widgets, wide, placement, updated_by)
+    VALUES (helm.current_tenant_id(), ${tx.json(widgets)}::jsonb,
+            ${tx.json(wide)}::jsonb, ${tx.json(placement as never)}::jsonb, ${actorId}::uuid)
     ON CONFLICT (tenant_id) DO UPDATE
-      SET widgets = EXCLUDED.widgets, wide = EXCLUDED.wide, updated_by = EXCLUDED.updated_by
+      SET widgets = EXCLUDED.widgets, wide = EXCLUDED.wide, placement = EXCLUDED.placement,
+          updated_by = EXCLUDED.updated_by
   `;
-  return { widgets: layout.widgets, wide };
+  return { widgets, wide, placement };
 }
 
 /** Back to Helm's built-in default for everybody who has not arranged their own. */
