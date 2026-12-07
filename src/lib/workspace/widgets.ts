@@ -2,7 +2,7 @@
  * The dashboard's widget catalogue.
  *
  * WIDGET_KEYS must match helm.dashboard_layout_valid(), last redefined in
- * db/sql/1450_device_lifecycle_widget.sql. Two copies of one list is a cost paid
+ * db/sql/1460_device_lifecycle_widget.sql. Two copies of one list is a cost paid
  * deliberately: the database refuses an unknown key so a malformed layout is
  * never stored, and the interface needs the titles anyway. The test in
  * tests/integration/workspace.test.ts asserts the two lists agree, so adding a

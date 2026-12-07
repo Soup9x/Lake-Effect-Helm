@@ -7,7 +7,7 @@ import { HARDWARE } from '@/lib/lifecycle/eol-table';
 import type { ClientLifecycle, LifecycleCounts } from '@/lib/lifecycle/queries';
 
 /**
- * Device lifecycle (1450): the Global → Device lifecycle page in one card.
+ * Device lifecycle (1460): the Global → Device lifecycle page in one card.
  * Counts across every client, the Windows 10 split, and the clients with the
  * most to do. Renders what it was handed, like every widget.
  */

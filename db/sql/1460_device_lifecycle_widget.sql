@@ -1,5 +1,5 @@
 -- =============================================================================
--- 1450  Device lifecycle dashboard widget
+-- 1460  Device lifecycle dashboard widget
 -- =============================================================================
 --
 -- Adds the widget key 'device_lifecycle' (Global → Device lifecycle, as a

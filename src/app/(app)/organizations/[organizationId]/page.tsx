@@ -170,7 +170,7 @@ export default async function OrganizationPage({
       ORDER BY lower(display_name)
     `;
 
-    // Device lifecycle (1450): judged in TypeScript, so read after the rest.
+    // Device lifecycle (1460): judged in TypeScript, so read after the rest.
     const lifecycleDevices = await loadLifecycleDevices(tx, { organizationId });
     const lifecycle = lifecycleDevices.length === 0 ? null : {
       counts: summarise(lifecycleDevices).total,
