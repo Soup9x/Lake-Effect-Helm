@@ -30,6 +30,8 @@ export interface FilterToolbarProps {
    * stops a column choice leaking into a link somebody pastes.
    */
   columnMenu?: ReactNode;
+  /** Extra filter controls shown beside the text box, such as dropdowns. */
+  filters?: ReactNode;
 }
 
 const DEBOUNCE_MS = 250;
@@ -40,6 +42,7 @@ export function FilterToolbar({
   placeholder = 'Filter columns or Search keywords...',
   showArchivedToggle = true,
   columnMenu,
+  filters,
 }: FilterToolbarProps) {
   const router = useRouter();
   const pathname = usePathname() ?? '';
@@ -73,7 +76,7 @@ export function FilterToolbar({
 
   return (
     <div className="flex flex-wrap items-center gap-3 border-b border-canvas-border px-6 py-2.5">
-      <div className="relative min-w-0 flex-1 sm:max-w-md">
+      <div className="relative min-w-0 basis-full sm:basis-auto sm:flex-1 sm:max-w-md">
         <Search
           className="pointer-events-none absolute left-2.5 top-1/2 size-4 -translate-y-1/2 text-ink-faint"
           aria-hidden
@@ -87,6 +90,8 @@ export function FilterToolbar({
           className="h-8 w-full rounded-md border border-canvas-border bg-surface-raised pl-8 pr-2 text-sm text-ink placeholder:text-ink-faint"
         />
       </div>
+
+      {filters}
 
       {showArchivedToggle && (
         <label className="flex shrink-0 items-center gap-1.5 text-sm text-ink-muted">

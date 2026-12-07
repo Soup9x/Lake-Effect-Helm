@@ -7,9 +7,10 @@ import { Card, CardContent } from '@/components/ui/card';
 import { NewOrganizationForm } from '@/components/new-organization-form';
 import { ClientsTable, type ClientRow } from '@/components/clients-table';
 import { ClientStrip } from '@/components/client-strip';
+import { ClientFilters } from '@/components/client-filters';
 import { isClientRole } from '@/lib/ui/roles';
 import { favoriteIds, listFavorites, listRecent } from '@/lib/workspace/queries';
-import { ACTIVE_STATUSES, RELATIONSHIP_KEYS, RELATIONSHIPS } from '@/lib/ui/organization-relationship';
+import { ACTIVE_STATUSES, RELATIONSHIP_KEYS } from '@/lib/ui/organization-relationship';
 import { logoSrc } from '@/lib/ui/logo';
 
 interface OrganizationQueryRow {
@@ -161,31 +162,6 @@ export default async function OrganizationsPage({
     organizations.map((o) => [o.id, logoSrc(o.id, o.has_logo, o.logo_url)]),
   );
 
-  /** A filter chip that keeps every other parameter in the URL. */
-  function chip(key: 'type' | 'status', value: string | null, label: string) {
-    const next = new URLSearchParams();
-    if (showArchived) next.set('archived', '1');
-    if (query) next.set('q', query);
-    if (key !== 'type' && typeFilter) next.set('type', typeFilter);
-    if (key !== 'status' && params.status) next.set('status', params.status);
-    if (value) next.set(key, value);
-    const active = key === 'type' ? typeFilter === value : (params.status ?? null) === value;
-    const href = `/organizations${next.toString() ? `?${next}` : ''}`;
-    return (
-      <Link
-        key={`${key}:${value ?? 'all'}`}
-        href={href}
-        className={
-          active
-            ? 'rounded-full border border-brand bg-brand-tint px-2 py-0.5 text-xs font-medium text-brand-strong'
-            : 'rounded-full border border-border px-2 py-0.5 text-xs text-ink-muted hover:border-brand hover:text-brand'
-        }
-      >
-        {label}
-      </Link>
-    );
-  }
-
   return (
     <>
       <PageHeader
@@ -221,48 +197,19 @@ export default async function OrganizationsPage({
           <ClientStrip recents={recents} favorites={favorites} logos={logos} />
         )}
 
-        {/* Only offered when there is an archive to open. A link to an empty
-            page is a promise of something that is not there. */}
-        {(archivedCount > 0 || showArchived) && (
-          <nav className="flex items-center gap-1.5 text-xs">
-            <Link
-              href="/organizations"
-              className={showArchived ? 'text-brand hover:underline' : 'font-medium text-ink'}
-            >
-              Active
-            </Link>
-            <span className="text-ink-faint">·</span>
-            <Link
-              href="/organizations?archived=1"
-              className={showArchived ? 'font-medium text-ink' : 'text-brand hover:underline'}
-            >
-              Archived <span className="tabular-nums">{archivedCount}</span>
-            </Link>
-          </nav>
-        )}
-
-        {!showArchived && (
-          <div className="flex flex-wrap items-center gap-x-4 gap-y-2">
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-ink-faint">Type</span>
-              {chip('type', null, 'All')}
-              {RELATIONSHIP_KEYS.map((key) =>
-                chip('type', key, RELATIONSHIPS[key].label),
-              )}
-            </div>
-            <div className="flex flex-wrap items-center gap-1.5">
-              <span className="text-xs text-ink-faint">Status</span>
-              {chip('status', null, 'Any')}
-              {chip('status', 'active', 'Active')}
-              {chip('status', 'inactive', 'Inactive')}
-            </div>
-          </div>
-        )}
-
         <Card>
           <CardContent className="p-0">
             {clients.length === 0 ? (
-              <EmptyState
+              <>
+                {/* The table (and its toolbar) is not drawn when nothing
+                    matches, but the filters that caused that must stay
+                    reachable, or there is no way back but editing the URL. */}
+                {(showArchived || archivedCount > 0 || typeFilter || activeFilter !== null) && (
+                  <div className="border-b border-canvas-border px-6 py-2.5">
+                    <ClientFilters archived={showArchived} archivedCount={archivedCount} />
+                  </div>
+                )}
+                <EmptyState
                 icon={Building2}
                 title={
                   showArchived
@@ -275,10 +222,11 @@ export default async function OrganizationsPage({
                   showArchived
                     ? 'Archived clients appear here and can be restored.'
                     : typeFilter || activeFilter !== null
-                      ? 'Clear the filters above to see the whole list.'
+                      ? 'Press Clear above to see the whole list.'
                       : 'Either none are documented yet, or your membership is scoped to organisations that no longer exist.'
                 }
               />
+              </>
             ) : (
               <ClientsTable
                 clients={clients}
@@ -286,6 +234,7 @@ export default async function OrganizationsPage({
                 canWrite={canWrite}
                 canDelete={canDelete}
                 archived={showArchived}
+                archivedCount={archivedCount}
               />
             )}
           </CardContent>
