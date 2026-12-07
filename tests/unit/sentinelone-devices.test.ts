@@ -3,7 +3,7 @@ import {
   deviceTypeFor, isRetired, mapAgent, mapProfile, mapThreat, memoryGbFromMb, s1Time, serialFor, splitModel,
 } from '../../src/lib/sentinelone/devices';
 import {
-  listAgents, listSites, normalizeConsoleUrl, tokenExpiresAt, useSentinelOneTransport, SentinelOneError,
+  describeFailureBody, listAgents, listSites, normalizeConsoleUrl, tokenExpiresAt, useSentinelOneTransport, SentinelOneError,
   type SentinelOneAgent, type SentinelOneRequest,
 } from '../../src/lib/sentinelone/client';
 import { clientNameForSite, siteRecord } from '../../src/lib/sentinelone/sites';
@@ -200,6 +200,51 @@ describe('the client', () => {
 
     useSentinelOneTransport(async () => ({ status: 200, body: '{"data":"nope"}' }));
     await expect(listSites(target)).rejects.toBeInstanceOf(SentinelOneError);
+  });
+});
+
+describe('the client meeting a console that is briefly away', () => {
+  const target = { baseUrl: 'https://usea1-acme.sentinelone.net', apiToken: 'tok' };
+  afterEach(() => useSentinelOneTransport(null));
+  const ok = { status: 200, body: JSON.stringify({ data: { sites: [{ id: '1' }] }, pagination: {} }) };
+
+  it('tries a 404 read again when the sync asks it to', async () => {
+    const waits: number[] = [];
+    let calls = 0;
+    useSentinelOneTransport(async () => {
+      calls += 1;
+      return calls < 3 ? { status: 404, body: '<html>Not Found</html>' } : ok;
+    }, async (ms) => { waits.push(ms); });
+    expect(await listSites({ ...target, retryPassingFailures: true })).toHaveLength(1);
+    expect(waits).toEqual([15_000, 45_000]);
+  });
+
+  it('gives up after two more tries and says what SentinelOne said', async () => {
+    let calls = 0;
+    useSentinelOneTransport(async () => {
+      calls += 1;
+      return { status: 404, body: JSON.stringify({ errors: [{ code: 4040001, title: 'Resource not found', detail: 'No such path' }] }) };
+    }, async () => {});
+    const error = await listSites({ ...target, retryPassingFailures: true }).catch((e: unknown) => e);
+    expect(calls).toBe(3);
+    expect(error).toMatchObject({ kind: 'http_error', status: 404 });
+    expect((error as Error).message).toBe('SentinelOne answered 404 for /sites (Resource not found: No such path)');
+    expect((error as SentinelOneError).remedy).toMatch(/console address/);
+  });
+
+  it('answers a person at once, and notes an answer that was not the API', async () => {
+    let calls = 0;
+    useSentinelOneTransport(async () => { calls += 1; return { status: 503, body: '<html>maintenance</html>' }; },
+      async () => { throw new Error('should not wait'); });
+    await expect(listSites(target)).rejects.toThrow("SentinelOne answered 503 for /sites (the answer was not from SentinelOne's API)");
+    expect(calls).toBe(1);
+  });
+
+  it('reads SentinelOne error bodies', () => {
+    expect(describeFailureBody('')).toBeNull();
+    expect(describeFailureBody('{}')).toBeNull();
+    expect(describeFailureBody('{"errors":[{"title":"A"},{"title":"A"},{"detail":"B"}]}')).toBe('A; B');
+    expect(describeFailureBody(JSON.stringify({ errors: [{ title: 'x'.repeat(300) }] }))!.length).toBe(200);
   });
 });
 

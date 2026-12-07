@@ -33,6 +33,12 @@
  * RATE. SentinelOne limits requests per token; a 429 is waited out
  * (Retry-After, else 10 seconds) up to three times before the run fails.
  *
+ * PASSING TROUBLE. A read answered 404 or 5xx is tried twice more, 15 and
+ * then 45 seconds later, before the run fails: a console mid-upgrade has
+ * answered 404 for /sites one hour and worked the next (2026-12-06). When it
+ * still fails, SentinelOne's own error text, or a note that the answer was
+ * not the API's, is kept in the message so the run says why.
+ *
  * WHERE. Each MSP has its own console host under sentinelone.net, so the
  * address is typed, and held to that domain here and in the database
  * (helm.sentinelone_base_url_allowed) because the token is sent to it.
@@ -52,6 +58,12 @@ const SITE_IDS_PER_REQUEST = 40;
 const DEFAULT_TIMEOUT_MS = 30_000;
 
 const MAX_RATE_LIMIT_WAITS = 3;
+
+/** Statuses a console gives while it is being upgraded or restarted. */
+const PASSING_STATUSES = new Set([404, 500, 502, 503, 504]);
+
+/** Waits before each new try of a read that met a passing status. */
+const PASSING_WAITS_MS = [15_000, 45_000];
 
 /** https, a host under sentinelone.net, nothing after it. Same rule as 1340. */
 export const SENTINELONE_CONSOLE = /^https:\/\/([a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?\.)+sentinelone\.net$/;
@@ -89,6 +101,11 @@ export interface SentinelOneTarget {
   readonly baseUrl: string;
   readonly apiToken: string;
   readonly timeoutMs?: number;
+  /**
+   * Try a read again after a 404 or 5xx (see PASSING TROUBLE). The scheduled
+   * sync sets it; a person pressing Save is told at once instead.
+   */
+  readonly retryPassingFailures?: boolean;
 }
 
 export interface SentinelOneSite {
@@ -219,8 +236,10 @@ export function useSentinelOneTransport(next: SentinelOneTransport | null, wait?
   sleep = wait ?? ((ms) => new Promise<void>((resolve) => setTimeout(resolve, ms)));
 }
 
-async function send(url: string, request: SentinelOneRequest) {
-  for (let attempt = 0; ; attempt += 1) {
+async function send(url: string, request: SentinelOneRequest, retryPassingFailures = false) {
+  let rateLimitWaits = 0;
+  let passingWaits = 0;
+  for (;;) {
     let response;
     try {
       response = await transport(url, request);
@@ -232,17 +251,27 @@ async function send(url: string, request: SentinelOneRequest) {
         'Check the console address is the one you sign in at, and that this server can reach it.',
       );
     }
-    if (response.status !== 429) return response;
-    if (attempt >= MAX_RATE_LIMIT_WAITS) {
-      throw new SentinelOneError(
-        'SentinelOne kept answering "too many requests"',
-        'rate_limited',
-        'Something else is using the same token heavily; the next sync will try again.',
-        429,
-      );
+    if (response.status === 429) {
+      if (rateLimitWaits >= MAX_RATE_LIMIT_WAITS) {
+        throw new SentinelOneError(
+          'SentinelOne kept answering "too many requests"',
+          'rate_limited',
+          'Something else is using the same token heavily; the next sync will try again.',
+          429,
+        );
+      }
+      rateLimitWaits += 1;
+      const seconds = Number(response.retryAfter);
+      await sleep(Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 120) * 1000 : 10_000);
+      continue;
     }
-    const seconds = Number(response.retryAfter);
-    await sleep(Number.isFinite(seconds) && seconds > 0 ? Math.min(seconds, 120) * 1000 : 10_000);
+    // Only reads: a POST is not repeated on Helm's say-so.
+    if (retryPassingFailures && request.method === 'GET' && PASSING_STATUSES.has(response.status) && passingWaits < PASSING_WAITS_MS.length) {
+      await sleep(PASSING_WAITS_MS[passingWaits]!);
+      passingWaits += 1;
+      continue;
+    }
+    return response;
   }
 }
 
@@ -271,11 +300,50 @@ function refused(status: number): SentinelOneError | null {
   return null;
 }
 
+/**
+ * What SentinelOne said about a failure, short enough for a run row:
+ * `{ "errors": [{ "code", "title", "detail" }] }` is its API's shape; anything
+ * else (an HTML page, an empty body) was not the API answering.
+ */
+export function describeFailureBody(body: string): string | null {
+  const text = body.trim();
+  if (!text) return null;
+  let payload: unknown;
+  try {
+    payload = JSON.parse(text);
+  } catch {
+    return 'the answer was not from SentinelOne\'s API';
+  }
+  const errors = isObject(payload) && Array.isArray(payload.errors) ? payload.errors : [];
+  const said = errors
+    .filter(isObject)
+    .map((e) => [e.title, e.detail].filter((v) => typeof v === 'string' && v.trim() !== '').map((v) => String(v).trim()).join(': '))
+    .filter((v) => v !== '');
+  if (said.length === 0) return null;
+  const joined = [...new Set(said)].join('; ');
+  return joined.length > 200 ? `${joined.slice(0, 199)}…` : joined;
+}
+
+function failureRemedy(status: number): string | undefined {
+  if (status === 404) {
+    return 'Check the console address is the one you sign in at. If syncs worked before with this address, '
+      + 'the console was probably being upgraded; the next sync tries again.';
+  }
+  if (status >= 500) return 'SentinelOne had trouble answering; the next sync tries again.';
+  return undefined;
+}
+
 function parse(response: { status: number; body: string }, what: string): unknown {
   const refusal = refused(response.status);
   if (refusal) throw refusal;
   if (response.status < 200 || response.status >= 300) {
-    throw new SentinelOneError(`SentinelOne answered ${response.status} for ${what}`, 'http_error', undefined, response.status);
+    const said = describeFailureBody(response.body);
+    throw new SentinelOneError(
+      `SentinelOne answered ${response.status} for ${what}${said ? ` (${said})` : ''}`,
+      'http_error',
+      failureRemedy(response.status),
+      response.status,
+    );
   }
   try {
     return JSON.parse(response.body);
@@ -289,7 +357,7 @@ async function get(target: SentinelOneTarget, path: string): Promise<unknown> {
     method: 'GET',
     headers: headers(target),
     timeoutMs: target.timeoutMs ?? DEFAULT_TIMEOUT_MS,
-  });
+  }, target.retryPassingFailures === true);
   return parse(response, path.split('?')[0]!);
 }
 

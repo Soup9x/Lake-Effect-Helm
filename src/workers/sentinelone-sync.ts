@@ -204,6 +204,8 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
       baseUrl: connection.base_url,
       // Lives for the requests below and is disposed in the finally.
       apiToken: revealed.value.expose(),
+      // A run is unattended: wait out a console that is briefly away.
+      retryPassingFailures: true,
     };
     sites = (await listSites(target)).map(siteRecord);
 
