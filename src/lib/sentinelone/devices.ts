@@ -162,6 +162,58 @@ export interface SentinelOneProfile {
   firewallEnabled?: boolean;
   diskEncrypted?: boolean;
   osArch?: string;
+  /**
+   * The machine's network cards: name, IPv4 addresses, MAC and default
+   * gateway. What the site network sketch (src/lib/network-sketch) is built
+   * from. At most 8, IPv4 only, loopback and link-local left out.
+   */
+  interfaces?: ProfileInterface[];
+}
+
+export interface ProfileInterface {
+  name?: string;
+  ips: string[];
+  mac?: string;
+  gateway?: string;
+  gatewayMac?: string;
+}
+
+const IPV4 = /^(\d{1,3})\.(\d{1,3})\.(\d{1,3})\.(\d{1,3})$/;
+
+/** A dotted IPv4 address that is not loopback, link-local or unset, else null. */
+export function usableIpv4(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const ip = value.trim().replace(/\/\d{1,2}$/, '');
+  const m = IPV4.exec(ip);
+  if (!m || m.slice(1).some((o) => Number(o) > 255)) return null;
+  if (ip.startsWith('127.') || ip.startsWith('169.254.') || ip === '0.0.0.0' || ip === '255.255.255.255') return null;
+  return m.slice(1).map(Number).join('.');
+}
+
+export function mapInterfaces(raw: unknown): ProfileInterface[] {
+  if (!Array.isArray(raw)) return [];
+  const out: ProfileInterface[] = [];
+  for (const i of raw) {
+    if (!i || typeof i !== 'object') continue;
+    const r = i as Record<string, unknown>;
+    const ips = (Array.isArray(r.inet) ? r.inet : [])
+      .map(usableIpv4)
+      .filter((a): a is string => a !== null)
+      .slice(0, 8);
+    if (ips.length === 0) continue;
+    const entry: ProfileInterface = { ips };
+    const name = text(r.name, 100);
+    if (name) entry.name = name;
+    const mac = primaryMacFor([r.physical]);
+    if (mac) entry.mac = mac;
+    const gateway = usableIpv4(r.gatewayIp);
+    if (gateway) entry.gateway = gateway;
+    const gatewayMac = primaryMacFor([r.gatewayMacAddress]);
+    if (gatewayMac) entry.gatewayMac = gatewayMac;
+    out.push(entry);
+    if (out.length === 8) break;
+  }
+  return out;
 }
 
 export function mapProfile(agent: SentinelOneAgent): SentinelOneProfile {
@@ -201,6 +253,8 @@ export function mapProfile(agent: SentinelOneAgent): SentinelOneProfile {
   set('firewallEnabled', bool(agent.firewallEnabled));
   set('diskEncrypted', bool(agent.encryptedApplications));
   set('osArch', text(agent.osArch, 40));
+  const interfaces = mapInterfaces(agent.networkInterfaces);
+  if (interfaces.length > 0) profile.interfaces = interfaces;
 
   return profile;
 }

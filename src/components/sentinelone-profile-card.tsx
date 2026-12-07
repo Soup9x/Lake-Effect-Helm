@@ -89,6 +89,19 @@ export function SentinelOneProfileCard({ profile, syncedAt, sentinelOneUrl }: {
   push('Type', [profile.machineType, profile.osArch].filter(Boolean).join(' · '));
   push('Domain', profile.domain);
   push('Public IP', profile.publicIp);
+  if (profile.interfaces?.length) {
+    push('Network cards', (
+      <ul className="space-y-0.5">
+        {profile.interfaces.map((i, n) => (
+          <li key={`${i.name ?? ''}-${n}`}>
+            {i.name && <span className="text-ink-muted">{i.name}: </span>}
+            <span className="font-mono text-xs">{i.ips.join(', ')}</span>
+            {i.gateway && <span className="text-ink-muted"> via gateway <span className="font-mono text-xs">{i.gateway}</span></span>}
+          </li>
+        ))}
+      </ul>
+    ));
+  }
   push('In SentinelOne', [profile.accountName, profile.siteName, profile.groupName].filter(Boolean).join(' › '));
 
   if (rows.length === 0) return null;
