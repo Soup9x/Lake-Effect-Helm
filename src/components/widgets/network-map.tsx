@@ -784,13 +784,42 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
   }, [toWorld]);
 
   const drag = useRef<{ x: number; y: number; cx: number; cy: number; moved: boolean } | null>(null);
+  // Touch pointers currently down, for a two-finger pinch. The canvas is
+  // touch-none (the page must not scroll under a pan), so the browser's own
+  // pinch never reaches it: this is the phone's only way to zoom.
+  const touches = useRef(new Map<number, { x: number; y: number }>());
+  const pinch = useRef<{ dist: number; zoom: number } | null>(null);
 
   const onPointerDown = (event: React.PointerEvent<HTMLCanvasElement>) => {
     event.currentTarget.setPointerCapture(event.pointerId);
+    touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    if (touches.current.size === 2) {
+      const [a, b] = [...touches.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      pinch.current = { dist: Math.hypot(a.x - b.x, a.y - b.y), zoom: cam.current.zoom };
+      // A pinch is never also a tap.
+      if (drag.current) drag.current.moved = true;
+      return;
+    }
     drag.current = { x: event.clientX, y: event.clientY, cx: target.current.x, cy: target.current.y, moved: false };
   };
 
   const onPointerMove = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    if (touches.current.has(event.pointerId)) {
+      touches.current.set(event.pointerId, { x: event.clientX, y: event.clientY });
+    }
+    const p = pinch.current;
+    if (p && touches.current.size === 2) {
+      const [a, b] = [...touches.current.values()] as [{ x: number; y: number }, { x: number; y: number }];
+      const mid = toWorld((a.x + b.x) / 2, (a.y + b.y) / 2);
+      const zoom = Math.max(fitZoom() * 0.6, Math.min(180, p.zoom * (Math.hypot(a.x - b.x, a.y - b.y) / Math.max(1, p.dist))));
+      const c = cam.current;
+      const k = 1 - c.zoom / zoom;
+      cam.current = { x: c.x + (mid.x - c.x) * k, y: c.y + (mid.y - c.y) * k, zoom };
+      target.current = { ...cam.current };
+      dirty.current = true;
+      setHover(null);
+      return;
+    }
     const d = drag.current;
     if (d) {
       const dx = event.clientX - d.x;
@@ -805,6 +834,8 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
         return;
       }
     }
+    // Touch has no hover: a tap selects, and the panel says the rest.
+    if (event.pointerType === 'touch') return;
     const hit = cellAt(event.clientX, event.clientY);
     if (hit.cell) {
       if (hover?.cell !== hit.cell || Math.abs((hover?.x ?? 0) - hit.px) > 2 || Math.abs((hover?.y ?? 0) - hit.py) > 2) {
@@ -816,6 +847,14 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
   };
 
   const onPointerUp = (event: React.PointerEvent<HTMLCanvasElement>) => {
+    touches.current.delete(event.pointerId);
+    if (pinch.current) {
+      // Lifting one finger of a pinch ends it; the other finger lifting next
+      // must not count as a tap.
+      if (touches.current.size === 0) pinch.current = null;
+      drag.current = null;
+      return;
+    }
     const d = drag.current;
     drag.current = null;
     if (d?.moved) return;
@@ -993,7 +1032,7 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
 
       <div
         ref={wrapRef}
-        className={cn('relative h-[36rem] flex-auto shrink', fullscreen && 'h-[calc(100vh-3.5rem)]')}
+        className={cn('relative h-[28rem] flex-auto shrink sm:h-[36rem]', fullscreen && 'h-[calc(100vh-3.5rem)] sm:h-[calc(100vh-3.5rem)]')}
       >
         <canvas
           ref={canvasRef}
@@ -1005,13 +1044,18 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
           onPointerMove={onPointerMove}
           onPointerUp={onPointerUp}
           onPointerLeave={() => setHover(null)}
+          onPointerCancel={(event) => {
+            touches.current.delete(event.pointerId);
+            if (touches.current.size === 0) pinch.current = null;
+            drag.current = null;
+          }}
           onDoubleClick={onDoubleClick}
           onKeyDown={onKeyDown}
         />
 
         {/* Controls */}
-        <div className="pointer-events-none absolute inset-x-3 top-3 flex items-start justify-between gap-2">
-          <div className="pointer-events-auto relative w-56 max-w-[55%]">
+        <div className="pointer-events-none absolute inset-x-3 top-3 flex flex-wrap items-start justify-between gap-2">
+          <div className="pointer-events-auto relative w-full sm:w-56">
             <Search className="pointer-events-none absolute top-1/2 left-2.5 z-10 size-3.5 -translate-y-1/2 text-ink-faint" aria-hidden />
             <input
               type="search"
@@ -1085,7 +1129,7 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
         )}
 
         {/* Legend */}
-        <div className="pointer-events-none absolute bottom-3 left-3 flex flex-wrap items-center gap-x-3 gap-y-1 rounded-md bg-surface-raised/80 px-2.5 py-1.5 text-[11px] text-ink-muted shadow-sm backdrop-blur">
+        <div className="pointer-events-none absolute bottom-3 left-3 hidden flex-wrap items-center sm:flex gap-x-3 gap-y-1 rounded-md bg-surface-raised/80 px-2.5 py-1.5 text-[11px] text-ink-muted shadow-sm backdrop-blur">
           <span className="inline-flex items-center gap-1.5">
             <span className="size-2.5 rotate-90 bg-brand-fill [clip-path:polygon(25%_5%,75%_5%,100%_50%,75%_95%,25%_95%,0_50%)]" aria-hidden />
             Your organisation
@@ -1250,7 +1294,7 @@ function ClientPanel({
   onClose: () => void;
 }) {
   return (
-    <div className="absolute top-14 left-3 z-10 flex max-h-[calc(100%-6.5rem)] w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-border bg-surface-raised/95 text-xs shadow-xl backdrop-blur">
+    <div className="absolute top-[5.25rem] left-3 z-10 flex max-h-[calc(100%-6.5rem)] sm:top-14 w-72 max-w-[calc(100%-1.5rem)] flex-col overflow-hidden rounded-lg border border-border bg-surface-raised/95 text-xs shadow-xl backdrop-blur">
       <div className="flex items-start justify-between gap-2 border-b border-border px-3 py-2.5">
         <div className="min-w-0">
           <div className="flex items-center gap-1.5">
