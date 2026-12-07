@@ -162,7 +162,19 @@ export interface SentinelOneAgent {
   domain?: string;
   lastIpToMgmt?: string;
   externalIp?: string;
-  networkInterfaces?: { name?: string; inet?: string[]; inet6?: string[]; physical?: string }[];
+  /**
+   * gatewayIp and gatewayMacAddress are the interface's default gateway, as
+   * SentinelOne's agent list publishes them; not yet seen from a live console,
+   * so both are read as optional strings and anything else is ignored.
+   */
+  networkInterfaces?: {
+    name?: string;
+    inet?: string[];
+    inet6?: string[];
+    physical?: string;
+    gatewayIp?: string;
+    gatewayMacAddress?: string;
+  }[];
   lastLoggedInUserName?: string;
   scanStatus?: string;
   lastSuccessfulScanDate?: string;

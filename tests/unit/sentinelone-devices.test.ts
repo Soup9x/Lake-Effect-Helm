@@ -114,6 +114,7 @@ describe('the profile', () => {
       machineType: 'laptop', model: 'Dell Inc. - Latitude 5440', domain: 'ACME', publicIp: '203.0.113.7',
       scanStatus: 'finished', lastScanAt: '2026-11-30T02:00:00.000Z', appsVulnerabilityStatus: 'patch_required',
       firewallEnabled: true, diskEncrypted: true, osArch: '64 bit',
+      interfaces: [{ name: 'Wi-Fi', ips: ['10.2.0.44'], mac: '44:34:ab:fa:23:98' }],
     });
     expect(mapProfile({ id: '1', operationalState: 'disabled_by_user' })).toEqual({
       agentId: '1', operationalState: 'disabled_by_user',
