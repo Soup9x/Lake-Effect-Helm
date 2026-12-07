@@ -2,7 +2,7 @@
  * The dashboard's widget catalogue.
  *
  * WIDGET_KEYS must match helm.dashboard_layout_valid(), last redefined in
- * db/sql/1360_sentinelone_threats.sql. Two copies of one list is a cost paid
+ * db/sql/1450_device_lifecycle_widget.sql. Two copies of one list is a cost paid
  * deliberately: the database refuses an unknown key so a malformed layout is
  * never stored, and the interface needs the titles anyway. The test in
  * tests/integration/workspace.test.ts asserts the two lists agree, so adding a
@@ -24,6 +24,7 @@ export const WIDGET_KEYS = [
   'notifications',
   'my_tasks',
   'sentinelone_threats',
+  'device_lifecycle',
 ] as const;
 
 /** The most widgets a layout may hold; the same ceiling the database enforces. */
@@ -113,6 +114,11 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
     title: 'SentinelOne threats',
     description: 'Unresolved threats, infected and isolated machines, and unhealthy agents, client by client.',
   },
+  device_lifecycle: {
+    key: 'device_lifecycle',
+    title: 'Device lifecycle',
+    description: 'Out-of-support operating systems, Windows 10 machines to upgrade or replace, old hardware and warranties, client by client.',
+  },
 };
 
 /**
@@ -120,7 +126,7 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
  * five columns, and the quick-action panel, are unreadable in half the width.
  */
 export const DEFAULT_WIDE: readonly WidgetKey[] = [
-  'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats',
+  'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats', 'device_lifecycle',
 ];
 
 /**

@@ -27,6 +27,8 @@ import {
   getSentinelOneOverview, listDevicesNeedingAttention, listExpiring, listIntegrationHealth,
 } from '@/lib/workspace/dashboard-data';
 import { SentinelOneThreatsWidget } from '@/components/widgets/sentinelone-threats';
+import { DeviceLifecycleWidget } from '@/components/widgets/device-lifecycle';
+import { loadLifecycleDevices, summarise } from '@/lib/lifecycle/queries';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -221,6 +223,12 @@ export default async function DashboardPage() {
       : [];
     const myTasks = wants('my_tasks') ? await listMyTasks(tx, { limit: 6 }) : [];
     const sentinelOne = wants('sentinelone_threats') ? await getSentinelOneOverview(tx) : null;
+    const lifecycle = wants('device_lifecycle')
+      ? await loadLifecycleDevices(tx).then((devices) => ({
+          ...summarise(devices),
+          windows10: devices.filter((d) => d.lifecycle.os.isWindows10).length,
+        }))
+      : null;
     const canConfigureRmm = session.permissions.includes('integration:rmm:manage');
 
     // Not conditional on a widget: the strip is fixed, so this runs on every
@@ -231,7 +239,7 @@ export default async function DashboardPage() {
       layout, counts: countRow, favorites, recent, upcoming, activity, health,
       usage: usage[0], quickClients, mappings, tasks,
       integrations, devices, domains, warranties, unread, inbox, myTasks,
-      teamDefault, sentinelOne, canConfigureRmm,
+      teamDefault, sentinelOne, canConfigureRmm, lifecycle,
     };
   });
 
@@ -239,7 +247,7 @@ export default async function DashboardPage() {
     layout, counts, favorites, recent, upcoming, activity, health,
     usage, quickClients, mappings, tasks,
     integrations, devices, domains, warranties, unread, inbox, myTasks,
-    teamDefault, sentinelOne, canConfigureRmm,
+    teamDefault, sentinelOne, canConfigureRmm, lifecycle,
   } = data;
   const expired = Number(counts?.expired ?? 0);
   const openTasks = tasks.open;
@@ -318,6 +326,10 @@ export default async function DashboardPage() {
       case 'sentinelone_threats':
         return sentinelOne
           ? <SentinelOneThreatsWidget overview={sentinelOne} canConfigure={canConfigureRmm} />
+          : null;
+      case 'device_lifecycle':
+        return lifecycle
+          ? <DeviceLifecycleWidget total={lifecycle.total} clients={lifecycle.clients} windows10={lifecycle.windows10} />
           : null;
     }
   }

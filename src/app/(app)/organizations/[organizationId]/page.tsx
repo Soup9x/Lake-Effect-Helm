@@ -29,6 +29,8 @@ import {
 import { FavoriteStar } from '@/components/favorite-star';
 import { NotesCard } from '@/components/notes-card';
 import { DocumentationHealthCard } from '@/components/documentation-health';
+import { ClientLifecycleCard } from '@/components/client-lifecycle-card';
+import { loadLifecycleDevices, summarise } from '@/lib/lifecycle/queries';
 import { LogoControl } from '@/components/logo-control';
 import { readDocumentationHealth } from '@/lib/health/queries';
 import { logoSrc } from '@/lib/ui/logo';
@@ -168,8 +170,15 @@ export default async function OrganizationPage({
       ORDER BY lower(display_name)
     `;
 
+    // Device lifecycle (1450): judged in TypeScript, so read after the rest.
+    const lifecycleDevices = await loadLifecycleDevices(tx, { organizationId });
+    const lifecycle = lifecycleDevices.length === 0 ? null : {
+      counts: summarise(lifecycleDevices).total,
+      windows10: lifecycleDevices.filter((d) => d.lifecycle.os.isWindows10).length,
+    };
+
     return {
-      organization, sites, contacts, assets, credentials, expiries,
+      organization, sites, contacts, assets, credentials, expiries, lifecycle,
       health, pinned, folders, documents, pages,
       recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, sentinelone, proxmox,
       canWriteOrganization: session.permissions.includes('organization:write'),
@@ -202,7 +211,7 @@ export default async function OrganizationPage({
   if (!data) notFound();
 
   const {
-    organization, sites, contacts, assets, credentials, expiries, health, pinned,
+    organization, sites, contacts, assets, credentials, expiries, lifecycle, health, pinned,
     folders, documents, pages, recentlyUpdated, recentlyViewed, activity, runs,
     canDeleteDocuments, canReadAudit, canSeeAccessCounts,
     documentationHealth, canWriteOrganization, ninja, action1, sentinelone, proxmox,
@@ -505,6 +514,13 @@ export default async function OrganizationPage({
           client is furniture. Starting one happens on the procedure, which is
           where the version being run is visible.
         */}
+        {lifecycle && (
+          <ClientLifecycleCard
+            organizationId={organization.id}
+            counts={lifecycle.counts}
+            windows10={lifecycle.windows10}
+          />
+        )}
         {runs.length > 0 && <ChecklistRunsCard runs={runs} />}
         {/*
           FIVE SECTIONS, FIVE CARDS, and the lists themselves in modals.
