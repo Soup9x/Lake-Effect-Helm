@@ -24,6 +24,7 @@ export const WIDGET_KEYS = [
   'notifications',
   'my_tasks',
   'sentinelone_threats',
+  'device_lifecycle',
   'network_map',
 ] as const;
 
@@ -114,6 +115,11 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
     title: 'SentinelOne threats',
     description: 'Unresolved threats, infected and isolated machines, and unhealthy agents, client by client.',
   },
+  device_lifecycle: {
+    key: 'device_lifecycle',
+    title: 'Device lifecycle',
+    description: 'Out-of-support operating systems, Windows 10 machines to upgrade or replace, old hardware and warranties, client by client.',
+  },
   network_map: {
     key: 'network_map',
     title: 'Network hive',
@@ -126,7 +132,7 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
  * five columns, and the quick-action panel, are unreadable in half the width.
  */
 export const DEFAULT_WIDE: readonly WidgetKey[] = [
-  'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats', 'network_map',
+  'expirations', 'quick_actions', 'device_attention', 'sentinelone_threats', 'device_lifecycle', 'network_map',
 ];
 
 /**
