@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import {
-  CalendarClock, FileDown, Grid3x3, KeyRound, Layers, Search, Server, Wand2,
+  CalendarClock, FileDown, Grid3x3, HardDrive, KeyRound, Layers, Search, Server, Wand2,
 } from 'lucide-react';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
@@ -98,6 +98,13 @@ export default async function GlobalPage() {
             icon={Server}
             title="Configurations"
             detail="Every client’s servers, network gear and endpoints, filtered the same way."
+          />
+
+          <Tile
+            href="/global/lifecycle"
+            icon={HardDrive}
+            title="Device lifecycle"
+            detail="Out-of-support operating systems, Windows 10 to upgrade or replace, old hardware and warranties."
           />
 
           <Tile
