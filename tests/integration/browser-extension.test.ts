@@ -50,6 +50,7 @@ import { GET as listInstalls, POST as pair } from '../../src/app/api/extension/i
 import { DELETE as unpair, PATCH as renameInstall } from '../../src/app/api/extension/installs/[installId]/route';
 import { POST as clearInstalls } from '../../src/app/api/extension/installs/clear/route';
 import { DELETE as adminRevoke } from '../../src/app/api/extension/admin/installs/[installId]/route';
+import { POST as adminDelete } from '../../src/app/api/extension/admin/installs/delete/route';
 import { DELETE as signOut, GET as me } from '../../src/app/api/extension/me/route';
 import { POST as renew } from '../../src/app/api/extension/renew/route';
 import { POST as match } from '../../src/app/api/extension/match/route';
@@ -859,6 +860,54 @@ describe('every paired browser, for an administrator', () => {
       adminRevoke(sessionRequest(`/api/extension/admin/installs/${paired.installId}`, 'DELETE'),
         params('installId', paired.installId)));
     expect(again.status).toBe(404);
+  });
+
+  const deleteAs = (user: SessionUser, payload: Record<string, unknown> = {}) => asUser(user, () =>
+    adminDelete(sessionRequest('/api/extension/admin/installs/delete', 'POST', payload)));
+
+  it('deletes a removed browser for good, refuses a live one, and only for somebody who manages people', async () => {
+    const live = await json<ExtensionPairing>(await pairAs(TECH, newDevice(), 'Live, kept'));
+    const gone = await json<ExtensionPairing>(await pairAs(TECH, newDevice(), 'Revoked, deleted'));
+    await asUser(ADMIN, () => adminRevoke(sessionRequest(`/api/extension/admin/installs/${gone.installId}`, 'DELETE'),
+      params('installId', gone.installId)));
+
+    expect((await deleteAs(TECH, { id: gone.installId })).status).toBe(403);
+    const refused = await deleteAs(ADMIN, { id: live.installId });
+    expect(refused.status).toBe(400);
+    expect(await refused.text()).toMatch(/revoke this browser before deleting it/);
+
+    const one = await deleteAs(ADMIN, { id: gone.installId });
+    expect(one.status, await one.clone().text()).toBe(200);
+    expect(await json(one)).toMatchObject({ deleted: 1 });
+    expect((await deleteAs(ADMIN, { id: gone.installId })).status).toBe(404);
+
+    const ids = (await tenantList(IDS.admin1)).map((r) => r.id);
+    expect(ids).toContain(live.installId);
+    expect(ids).not.toContain(gone.installId);
+
+    const [audit] = await su((sql) => sql<{ actor_id: string; metadata: { installs: { label: string }[] } }[]>`
+      SELECT actor_id, metadata FROM audit_log
+      WHERE action = 'browser_extension.deleted' AND entity_id = ${gone.installId}::uuid`);
+    expect(audit?.actor_id).toBe(IDS.admin1);
+    expect(audit?.metadata.installs[0]).toMatchObject({ label: 'Revoked, deleted', userId: IDS.tech1 });
+  });
+
+  it('deletes every removed or lapsed browser at once, revokes a lapsed one\'s token, and keeps live ones', async () => {
+    const live = await json<ExtensionPairing>(await pairAs(TECH, newDevice(), 'Live, survives'));
+    const lapsed = await json<ExtensionPairing>(await pairAs(TECH, newDevice(), 'Lapsed, deleted'));
+    const prefix = lapsed.token.split('.')[0]!;
+    await su((sql) => sql`UPDATE api_token SET expires_at = now() - interval '1 day' WHERE token_prefix = ${prefix}`);
+
+    const response = await deleteAs(ADMIN);
+    expect(response.status, await response.clone().text()).toBe(200);
+    expect((await json<{ deleted: number }>(response)).deleted).toBeGreaterThanOrEqual(1);
+
+    const rows = await tenantList(IDS.admin1);
+    expect(rows.map((r) => r.id)).toContain(live.installId);
+    expect(rows.every((r) => r.revoked_at === null)).toBe(true);
+    const [token] = await su((sql) => sql<{ revoked_at: Date | null }[]>`
+      SELECT revoked_at FROM api_token WHERE token_prefix = ${prefix}`);
+    expect(token?.revoked_at).not.toBeNull();
   });
 });
 

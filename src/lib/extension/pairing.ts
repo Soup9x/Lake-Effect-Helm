@@ -156,3 +156,15 @@ export async function revokeBrowser(tx: HelmTx, id: string): Promise<boolean> {
   const [row] = await tx<{ revoked: boolean }[]>`SELECT helm.revoke_browser_extension(${id}::uuid) AS revoked`;
   return row?.revoked === true;
 }
+
+/**
+ * Delete a removed or lapsed pairing for good, anybody's (1410), or every one
+ * in the tenant when `id` is null. Returns how many. The database refuses a
+ * live one: revoke it first.
+ */
+export async function deleteInactiveBrowsers(tx: HelmTx, id: string | null): Promise<number> {
+  const [row] = await tx<{ deleted: number }[]>`
+    SELECT helm.delete_browser_extensions(${id}::uuid) AS deleted
+  `;
+  return row?.deleted ?? 0;
+}
