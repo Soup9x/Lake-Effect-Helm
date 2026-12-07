@@ -14,8 +14,12 @@ export interface WorkerLiveness {
   readonly now: string;
   readonly seenAt: string;
   readonly startedAt: string;
-  /** Job name → since when, and whether it has its database connection yet. */
-  readonly running: Record<string, { since: string; phase: 'connecting' | 'running' }>;
+  /**
+   * Job name → since when, and whether it has its database connection yet.
+   * 'waiting' is a job that is due but has no free slot (every one taken by
+   * other running jobs).
+   */
+  readonly running: Record<string, { since: string; phase: 'waiting' | 'connecting' | 'running' }>;
   /** Job name → since when another process has held its lock. */
   readonly lockedOut: Record<string, string>;
 }
@@ -46,13 +50,21 @@ export interface RunLike {
   readonly startedAt: string | null;
 }
 
+/** Another job the worker is busy with, for "what is it doing instead". */
+export interface BusyJob {
+  readonly name: string;
+  readonly since: string;
+  readonly minutes: number;
+}
+
 export type WaitingReason =
   | { kind: 'never'; }
+  | { kind: 'waiting'; since: string; minutes: number; others: BusyJob[] }
   | { kind: 'stale'; seenAt: string; minutes: number }
   | { kind: 'connecting'; since: string; minutes: number }
   | { kind: 'busy'; since: string; minutes: number }
   | { kind: 'locked'; since: string }
-  | { kind: 'not-picked-up'; minutes: number };
+  | { kind: 'not-picked-up'; minutes: number; others: BusyJob[] };
 
 const minutesBetween = (from: string, to: string) =>
   Math.max(0, Math.round((Date.parse(to) - Date.parse(from)) / 60_000));
@@ -79,12 +91,20 @@ export function waitingReason(
   const waited = Date.parse(worker.now) - Date.parse(queued.requestedAt);
   if (waited < QUEUED_SLOW_MS) return null;
 
+  const others: BusyJob[] = Object.entries(worker.running)
+    .filter(([name, j]) => name !== jobName && j.phase !== 'waiting')
+    .map(([name, j]) => ({ name, since: j.since, minutes: minutesBetween(j.since, worker.now) }))
+    .sort((a, b) => b.minutes - a.minutes);
+
   const job = worker.running[jobName];
+  if (job?.phase === 'waiting') {
+    return { kind: 'waiting', since: job.since, minutes: minutesBetween(job.since, worker.now), others };
+  }
   if (job?.phase === 'connecting') {
     return { kind: 'connecting', since: job.since, minutes: minutesBetween(job.since, worker.now) };
   }
   if (job) return { kind: 'busy', since: job.since, minutes: minutesBetween(job.since, worker.now) };
   const locked = worker.lockedOut[jobName];
   if (locked) return { kind: 'locked', since: locked };
-  return { kind: 'not-picked-up', minutes: Math.round(waited / 60_000) };
+  return { kind: 'not-picked-up', minutes: Math.round(waited / 60_000), others };
 }

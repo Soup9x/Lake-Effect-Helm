@@ -125,3 +125,37 @@ describe('heartbeat', () => {
     }
   });
 });
+
+describe('fairness', () => {
+  it('starts the longest-waiting job first, and reports a due job with no free slot as waiting', async () => {
+    const snapshots: import('../../src/workers/runtime').RuntimeSnapshot[] = [];
+    let release!: () => void;
+    const held = new Promise<void>((resolve) => { release = resolve; });
+    const started: string[] = [];
+    // 'stuck' holds the only slot; 'quick' is due every 10 ms and listed
+    // before 'last'. In list order 'quick' took every slot that freed and
+    // 'last' never ran.
+    const stuck = job('stuck', async () => { started.push('stuck'); await held; return { idle: false }; });
+    const quick = job('quick', async () => { started.push('quick'); return { idle: true }; }, 10);
+    const last = job('last', async () => { started.push('last'); return { idle: true }; }, 10);
+
+    const runtime = new WorkerRuntime([stuck, quick, last], {
+      logger: quiet, tickMs: 30, maxConcurrent: 1,
+      heartbeat: async (s) => { snapshots.push(s); },
+    });
+    runtime.start();
+    await sleep(150);
+    try {
+      const snap = snapshots.at(-1)!;
+      expect(snap.running.stuck).toMatchObject({ phase: 'running' });
+      expect(snap.running.quick).toMatchObject({ phase: 'waiting' });
+      expect(snap.running.last).toMatchObject({ phase: 'waiting' });
+    } finally {
+      release();
+    }
+    await sleep(250);
+    await runtime.stop();
+    expect(started.filter((n) => n === 'last').length).toBeGreaterThan(0);
+    expect(started.indexOf('last')).toBeLessThan(started.lastIndexOf('quick'));
+  });
+});

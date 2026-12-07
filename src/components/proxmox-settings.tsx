@@ -9,7 +9,7 @@
  * exact certificate. Left blank, Helm trusts the certificates this server's
  * CAs vouch for, which is right once Proxmox has a real one.
  */
-import { useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { Loader2, Plus, RefreshCw, ServerCog, ShieldCheck, Trash2 } from 'lucide-react';
 import { Button } from './ui/button';
@@ -21,6 +21,7 @@ import { Table, TableBody, TableCell, TableEmpty, TableHead, TableHeader, TableR
 import { formatDateTime } from '@/lib/ui/format';
 import { apiFetch, type Feedback } from '@/lib/ui/api';
 import type { ProxmoxConnection } from '@/lib/proxmox/queries';
+import { isOpenRun, useLiveSync } from './sync-activity';
 import type { CertificateInfo } from '@/lib/net/pinned-https';
 
 interface OrganizationOption {
@@ -176,13 +177,19 @@ export function ProxmoxSettingsCard({
     }
   }
 
+  const reload = useCallback(async () => {
+    const result = await apiFetch<{ connections: ProxmoxConnection[] }>('/api/integrations/proxmox');
+    if (result.ok) setConnections(result.value.connections);
+  }, []);
+  // While a cluster's run is waiting or running, re-read every few seconds.
+  useLiveSync(connections.some((c) => isOpenRun(c.lastRun?.status)), reload);
+
   async function syncNow(c: ProxmoxConnection) {
     setRowBusy(c.id);
     try {
       const result = await apiFetch(`/api/integrations/proxmox/${c.id}/sync`, { method: 'POST' });
-      setNotice(result.ok
-        ? { ok: true, message: `${c.name}: queued. It starts within a minute; refresh to see it.` }
-        : { ok: false, message: result.message });
+      setNotice(result.ok ? null : { ok: false, message: result.message });
+      if (result.ok) await reload();
     } finally {
       setRowBusy(null);
     }
@@ -276,7 +283,14 @@ export function ProxmoxSettingsCard({
                   </TableCell>
                   <TableCell className="text-ink-muted">{c.organizationName}</TableCell>
                   <TableCell>
-                    <Badge tone={partial ? 'warning' : status.tone}>{partial ? 'Partly syncing' : status.label}</Badge>
+                    {isOpenRun(c.lastRun?.status) ? (
+                      <Badge tone="brand">
+                        <Loader2 className="size-3 animate-spin" aria-hidden />
+                        {c.lastRun?.status === 'running' ? 'Syncing…' : 'Waiting to start'}
+                      </Badge>
+                    ) : (
+                      <Badge tone={partial ? 'warning' : status.tone}>{partial ? 'Partly syncing' : status.label}</Badge>
+                    )}
                     {problem && <span className="mt-1 block max-w-sm text-xs text-ink-muted">{problem}</span>}
                   </TableCell>
                   <TableCell className="text-right tabular-nums">{c.hosts}</TableCell>
@@ -288,8 +302,10 @@ export function ProxmoxSettingsCard({
                     <TableCell>
                       <div className="flex justify-end gap-1">
                         <Button variant="ghost" size="sm" onClick={() => syncNow(c)}
-                          disabled={rowBusy === c.id || !c.syncEnabled} aria-label={`Sync ${c.name} now`}>
-                          {rowBusy === c.id ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+                          disabled={rowBusy === c.id || isOpenRun(c.lastRun?.status) || !c.syncEnabled}
+                          aria-label={`Sync ${c.name} now`}
+                          title={isOpenRun(c.lastRun?.status) ? 'A sync is already waiting or running' : undefined}>
+                          {rowBusy === c.id || isOpenRun(c.lastRun?.status) ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
                         </Button>
                         <Button variant="ghost" size="sm" onClick={() => openEdit(c)}>Edit</Button>
                         <Button variant="ghost" size="sm" onClick={() => remove(c)} disabled={rowBusy === c.id}

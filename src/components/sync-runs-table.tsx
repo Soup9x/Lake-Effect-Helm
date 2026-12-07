@@ -6,6 +6,7 @@
  * counted. One copy, so NinjaOne, Action1, SentinelOne and Microsoft 365 read
  * the same way.
  */
+import { Loader2 } from 'lucide-react';
 import { Badge, type BadgeTone } from './ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
 import { formatDateTime } from '@/lib/ui/format';
@@ -60,7 +61,10 @@ export function RecentRunsTable({ runs, showClient = false }: { runs: SyncRunRow
               </TableCell>
               {showClient && <TableCell className="font-medium">{run.clientName ?? '—'}</TableCell>}
               <TableCell>
-                <Badge tone={RUN_TONE[run.status] ?? 'neutral'}>{runStatusLabel(run.status)}</Badge>
+                <Badge tone={RUN_TONE[run.status] ?? 'neutral'}>
+                  {(run.status === 'queued' || run.status === 'running') && <Loader2 className="size-3 animate-spin" aria-hidden />}
+                  {runStatusLabel(run.status)}
+                </Badge>
                 {run.error && <span className="mt-1 block max-w-md text-xs text-ink-muted">{run.error}</span>}
               </TableCell>
               <TableCell className="text-right tabular-nums">{run.seen}</TableCell>

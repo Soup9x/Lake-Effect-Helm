@@ -16,7 +16,7 @@
  * stands, searches by site, account or client, and pages 15 at a time
  * (ui/pager), as NinjaOne's and Action1's do.
  */
-import { useCallback, useEffect, useState, type FormEvent } from 'react';
+import { useCallback, useState, type FormEvent } from 'react';
 import { useRouter } from 'next/navigation';
 import { ChevronDown, ChevronRight, Loader2, RefreshCw, ShieldAlert } from 'lucide-react';
 import { Button } from './ui/button';
@@ -31,6 +31,7 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import type { SentinelOneSettings } from '@/lib/sentinelone/queries';
 import { clientNameForSite } from '@/lib/sentinelone/sites';
 import { SyncWaitingNotice } from './sync-waiting-notice';
+import { SyncActivity, isOpenRun, useLiveSync } from './sync-activity';
 import { RetireIntegrationSection } from './retire-integration';
 
 interface OrganizationOption {
@@ -194,18 +195,10 @@ export function SentinelOneSettingsCard({
     setSettings((s) => ({ ...s, connection: result.value.connection, runs: result.value.runs, worker: result.value.worker }));
   }, []);
 
-  // While a run is queued or running, keep the table current: every 10 seconds, for at most 20 minutes.
-  const open = settings.runs.some((r) => r.status === 'queued' || r.status === 'running');
-  useEffect(() => {
-    if (!open) return;
-    let polls = 0;
-    const timer = setInterval(() => {
-      polls += 1;
-      if (polls > 120) clearInterval(timer);
-      void refreshRuns();
-    }, 10_000);
-    return () => clearInterval(timer);
-  }, [open, refreshRuns]);
+  // While a run is waiting or running, the card re-reads itself every few
+  // seconds and says so (SyncActivity), so nobody refreshes or presses again.
+  const open = settings.runs.some((r) => isOpenRun(r.status));
+  useLiveSync(open, refreshRuns);
 
   async function syncNow() {
     setSyncBusy(true);
@@ -213,7 +206,8 @@ export function SentinelOneSettingsCard({
     try {
       const result = await apiFetch('/api/integrations/sentinelone/sync', { method: 'POST' });
       setMappingFeedback(result.ok
-        ? { ok: true, message: 'Queued. It is listed under Recent runs and starts within a minute.' }
+        // Success needs no words here: the live status below takes over.
+        ? null
         : { ok: false, message: result.message });
       if (result.ok) await refreshRuns();
     } finally {
@@ -375,9 +369,10 @@ export function SentinelOneSettingsCard({
                     </Button>
                   )}
                   <Button variant="secondary" size="sm" onClick={syncNow}
-                    disabled={syncBusy || !connection.syncEnabled || mappingDirty}>
-                    {syncBusy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
-                    Sync now
+                    disabled={syncBusy || open || !connection.syncEnabled || mappingDirty}
+                    title={open ? 'A sync is already waiting or running' : undefined}>
+                    {syncBusy || open ? <Loader2 className="size-4 animate-spin" aria-hidden /> : <RefreshCw className="size-4" aria-hidden />}
+                    {open ? 'Syncing…' : 'Sync now'}
                   </Button>
                 </div>
               )}
@@ -466,7 +461,10 @@ export function SentinelOneSettingsCard({
         )}
 
         {connection && (
-          <SyncWaitingNotice worker={settings.worker} jobName="sentinelone.sync" runs={settings.runs} label="SentinelOne" />
+          <>
+            <SyncActivity runs={settings.runs} />
+            <SyncWaitingNotice worker={settings.worker} jobName="sentinelone.sync" runs={settings.runs} label="SentinelOne" />
+          </>
         )}
 
         <RecentRunsTable runs={settings.runs} />
