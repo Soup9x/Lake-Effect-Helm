@@ -14,10 +14,11 @@
  */
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Loader2, MapPin, Pencil, Plus } from 'lucide-react';
+import { Loader2, MapPin, Pencil, Plus, Search, Undo2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { FieldHint, Input, Label, Textarea } from './ui/field';
 import { Modal } from './ui/modal';
+import { addressFromPlace, PlaceSearch, PROVIDER_LABEL, type PlaceSuggestion } from './place-search';
 import { changedFields, hasChanges } from '@/lib/ui/form-diff';
 import { BLANK_SITE, type SiteValues } from '@/lib/sites/values';
 
@@ -61,6 +62,9 @@ export function SiteForm({
   const [values, setValues] = useState<SiteValues>(initial);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Address lookup (1480): the panel, and what a pick replaced so it can be undone.
+  const [finding, setFinding] = useState(false);
+  const [filled, setFilled] = useState<{ provider: PlaceSuggestion['provider']; before: SiteValues } | null>(null);
 
   const set = <K extends keyof SiteValues>(key: K, value: SiteValues[K]) =>
     setValues((v) => ({ ...v, [key]: value }));
@@ -73,7 +77,25 @@ export function SiteForm({
       // behind and an abandoned create starts blank again.
       setValues(initial);
       setError(null);
+      setFinding(false);
+      setFilled(null);
     }
+  }
+
+  /**
+   * A pick fills the address and time zone, and the name and phone only when
+   * they are still empty: what a person typed is theirs. Nothing is saved
+   * until they press Save, and Undo puts back exactly what was there.
+   */
+  function applyPlace(place: PlaceSuggestion) {
+    setFilled({ provider: place.provider, before: values });
+    setValues((v) => ({
+      ...v,
+      ...addressFromPlace(place),
+      name: v.name.trim() ? v.name : place.name.slice(0, 200),
+      mainPhone: v.mainPhone.trim() ? v.mainPhone : place.phone,
+    }));
+    setFinding(false);
   }
 
   async function submit(event: React.FormEvent) {
@@ -164,7 +186,42 @@ export function SiteForm({
           </div>
 
           <fieldset className="space-y-3">
-            <legend className="text-sm font-medium text-ink">Address</legend>
+            <legend className="flex w-full items-center justify-between gap-2 text-sm font-medium text-ink">
+              Address
+              {!finding && (
+                <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => setFinding(true)}>
+                  <Search />
+                  Find address
+                </Button>
+              )}
+            </legend>
+            {finding && (
+              <div className="rounded-md border border-border bg-surface-sunken p-3">
+                <PlaceSearch
+                  organizationId={organizationId}
+                  siteName={values.name}
+                  searchOnOpen
+                  onPick={applyPlace}
+                />
+                <div className="mt-2 flex justify-end">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setFinding(false)}>
+                    Close
+                  </Button>
+                </div>
+              </div>
+            )}
+            {filled && (
+              <div role="status" className="flex items-center justify-between gap-2 rounded-md bg-brand-tint px-3 py-2 text-sm text-ink">
+                <span>Filled from {PROVIDER_LABEL[filled.provider]}. Check the address below, then save.</span>
+                <Button type="button" variant="ghost" size="sm" className="gap-1.5" onClick={() => {
+                  setValues(filled.before);
+                  setFilled(null);
+                }}>
+                  <Undo2 />
+                  Undo
+                </Button>
+              </div>
+            )}
             <div className="grid gap-4 sm:grid-cols-2">
               <div className="sm:col-span-2">
                 <Label htmlFor="site-address">Street</Label>

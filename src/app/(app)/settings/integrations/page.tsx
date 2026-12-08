@@ -23,6 +23,8 @@ import { listProxmoxConnections } from '@/lib/proxmox/queries';
 import { readNinjaSettings } from '@/lib/ninja/queries';
 import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
 import { readExternalCheckSetting } from '@/lib/external/settings';
+import { PlaceLookupSettingsCard } from '@/components/place-lookup-settings';
+import { readPlaceLookupSettings } from '@/lib/places/settings';
 import { listOrganizationOptions, listUnifiMappings } from '@/lib/unifi/queries';
 import { readTenantSummary } from '@/lib/tenant/queries';
 import { requestOrigin } from '@/lib/settings/origin';
@@ -32,7 +34,7 @@ import { requestOrigin } from '@/lib/settings/origin';
  * whether Helm checks domains and certificates itself.
  */
 /** The FoldCard ids on this page, in order, for Open all / Fold all. */
-const FOLD_IDS = ['ninjaone', 'action1', 'sentinelone', 'm365', 'proxmox', 'homarr', 'watchdog', 'unifi', 'domain-checks'];
+const FOLD_IDS = ['ninjaone', 'action1', 'sentinelone', 'm365', 'proxmox', 'homarr', 'watchdog', 'unifi', 'address-lookup', 'domain-checks'];
 
 export default async function IntegrationSettingsPage() {
   const identity = await getServerIdentity();
@@ -40,7 +42,7 @@ export default async function IntegrationSettingsPage() {
 
   const {
     tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, canManageNetwork, canManageRmm, canManageM365,
-    canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks, watchdogTokens,
+    canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks, watchdogTokens, placeLookup,
   } = await withTenant(actorOf(identity), async (tx, session) => {
     const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone, m365Runs] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
@@ -67,6 +69,7 @@ export default async function IntegrationSettingsPage() {
       readSentinelOneSettings(tx),
       listM365RecentRuns(tx),
     ]);
+    const placeLookup = await readPlaceLookupSettings(tx);
     // Board links are tenant:write's to see as well as to make; the function
     // refuses anybody else, so it is only asked for an administrator.
     const homarrLinks: BoardLinkRow[] = session.permissions.includes('tenant:write') ? await listBoardLinks(tx) : [];
@@ -74,7 +77,7 @@ export default async function IntegrationSettingsPage() {
     const watchdogTokens: WatchdogTokenRow[] = session.permissions.includes('tenant:write') ? await listWatchdogTokens(tx) : [];
     return {
       tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, homarrLinks,
-      watchdogTokens,
+      watchdogTokens, placeLookup,
       canManageNetwork: networkRows[0]?.permitted ?? false,
       canManageRmm: session.permissions.includes('integration:rmm:manage'),
       canManageM365: session.permissions.includes('integration:m365:manage'),
@@ -88,7 +91,7 @@ export default async function IntegrationSettingsPage() {
     <>
       <PageHeader
         title="Integrations"
-        description="NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, the watchdog, UniFi, and domain and certificate checking."
+        description="NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, the watchdog, UniFi, address lookup, and domain and certificate checking."
         trail={[{ label: 'Administration', href: '/settings' }]}
       />
       <PageBody>
@@ -144,6 +147,8 @@ export default async function IntegrationSettingsPage() {
           // reach Helm on is the request, and a stored copy would drift.
           callbackBase={origin}
         />
+
+        <PlaceLookupSettingsCard initial={placeLookup} canManage={tenant?.can_write_tenant ?? false} />
 
         <FoldCard
           id="domain-checks"

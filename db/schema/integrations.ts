@@ -504,3 +504,19 @@ export const watchdogToken = pgTable('watchdog_token', {
   uniqueIndex('watchdog_token_prefix_uk').on(t.tokenPrefix),
   index('watchdog_token_tenant_idx').on(t.tenantId, t.createdAt),
 ]);
+
+/**
+ * Address lookup settings (1480). One row per tenant; read under RLS by
+ * tenant-wide people, written only through helm.set_place_lookup(). The key
+ * is a secret id with no foreign key (see the migration). Mirrored here for
+ * the drift check.
+ */
+export const placeLookupSetting = pgTable('place_lookup_setting', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenant.id, { onDelete: 'cascade' }),
+  googleEnabled: boolean('google_enabled').notNull().default(false),
+  googleKeySecretId: uuid('google_key_secret_id'),
+  googleIncludeContact: boolean('google_include_contact').notNull().default(false),
+  osmEnabled: boolean('osm_enabled').notNull().default(false),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
+});

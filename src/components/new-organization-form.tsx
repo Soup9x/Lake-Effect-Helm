@@ -2,11 +2,12 @@
 
 import { useState } from 'react';
 import { useRouter } from 'next/navigation';
-import { Building2, Loader2, Plus } from 'lucide-react';
+import { Building2, Loader2, MapPin, Plus, Search, X } from 'lucide-react';
 import { Button } from './ui/button';
 import { Modal } from './ui/modal';
 import { FieldHint, Input, Label, Select, Textarea } from './ui/field';
 import { apiFetch } from '@/lib/ui/api';
+import { addressFromPlace, PlaceSearch, PROVIDER_LABEL, type PlaceSuggestion } from './place-search';
 import { RELATIONSHIP_KEYS, RELATIONSHIPS } from '@/lib/ui/organization-relationship';
 
 /**
@@ -54,8 +55,13 @@ export function NewOrganizationForm() {
   const [notes, setNotes] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
+  // Address lookup (1480): an optional main location, made with the client.
+  const [finding, setFinding] = useState(false);
+  const [location, setLocation] = useState<PlaceSuggestion | null>(null);
 
   function reset() {
+    setFinding(false);
+    setLocation(null);
     setName('');
     setSlug('');
     setSlugTouched(false);
@@ -72,7 +78,7 @@ export function NewOrganizationForm() {
     setError(null);
 
     try {
-      const result = await apiFetch('/api/organizations', {
+      const result = await apiFetch<{ organization: { id: string } }>('/api/organizations', {
         json: {
           name: name.trim(),
           slug: slugTouched ? slug.trim() : slugify(name),
@@ -86,6 +92,28 @@ export function NewOrganizationForm() {
       if (!result.ok) {
         setError(result.message);
         return;
+      }
+
+      // The location a person picked and saw on this form. Created after the
+      // client, because it needs the client's id; if it fails, the client is
+      // still there and the message says to add the location by hand.
+      if (location) {
+        const site = await apiFetch('/api/sites', {
+          method: 'POST',
+          json: {
+            organizationId: result.value.organization.id,
+            name: (location.name || 'Main office').slice(0, 200),
+            isPrimary: true,
+            ...Object.fromEntries(
+              Object.entries({ ...addressFromPlace(location), mainPhone: location.phone }).filter(([, v]) => v.trim() !== ''),
+            ),
+          },
+        });
+        if (!site.ok) {
+          setError(`The client was created, but its location was not: ${site.message} Add it from the client's Locations.`);
+          router.refresh();
+          return;
+        }
       }
 
       reset();
@@ -188,6 +216,55 @@ export function NewOrganizationForm() {
                 maxLength={120}
               />
             </div>
+          </div>
+
+          <div className="space-y-2">
+            <div className="flex items-center justify-between gap-2">
+              <span className="text-sm font-medium text-ink">Main location</span>
+              {!finding && !location && (
+                <Button type="button" variant="ghost" size="sm" className="gap-1.5"
+                  onClick={() => setFinding(true)} disabled={name.trim().length < 2}>
+                  <Search />
+                  Find address
+                </Button>
+              )}
+            </div>
+            {location ? (
+              <div className="flex items-start gap-3 rounded-md border border-border bg-surface-raised p-3 text-sm">
+                <MapPin className="mt-0.5 size-4 shrink-0 text-ink-faint" aria-hidden />
+                <div className="min-w-0 flex-1">
+                  <p className="font-medium text-ink">{location.name}</p>
+                  <p className="text-ink-muted">{location.formatted}</p>
+                  <p className="mt-1 text-xs text-ink-faint">
+                    From {PROVIDER_LABEL[location.provider]}. Added as the primary location when you create the client;
+                    you can edit it afterwards.
+                  </p>
+                </div>
+                <Button type="button" variant="ghost" size="icon" aria-label="Don't add this location"
+                  onClick={() => setLocation(null)}>
+                  <X />
+                </Button>
+              </div>
+            ) : finding ? (
+              <div className="rounded-md border border-border bg-surface-sunken p-3">
+                <PlaceSearch
+                  initialQuery={name.trim()}
+                  searchOnOpen
+                  pickLabel="Add this"
+                  onPick={(place) => {
+                    setLocation(place);
+                    setFinding(false);
+                  }}
+                />
+                <div className="mt-2 flex justify-end">
+                  <Button type="button" variant="ghost" size="sm" onClick={() => setFinding(false)}>
+                    Close
+                  </Button>
+                </div>
+              </div>
+            ) : (
+              <FieldHint>Optional. Look the business up by name to add its address as the client&apos;s first location.</FieldHint>
+            )}
           </div>
 
           <div>
