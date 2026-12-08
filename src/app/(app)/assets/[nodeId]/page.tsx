@@ -4,6 +4,7 @@ import { isUuid } from '@/lib/ids';
 import { Cloud, ExternalLink, FileText, Network } from 'lucide-react';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
+import { ClientFrame } from '@/components/shell/client-frame';
 import { EmptyState, PageBody, PageHeader } from '@/components/app-shell';
 import { AssetForm } from '@/components/asset-form';
 import { DependencyChip, DependencyEditor } from '@/components/dependency-editor';
@@ -871,7 +872,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
   );
 
   return (
-    <>
+    <ClientFrame organizationId={node.organization_id} active={category?.slug}>
       <PageHeader
         title={node.name}
         description={node.description ?? undefined}
@@ -1113,7 +1114,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
 
         <HistoryCard entries={history} />
       </PageBody>
-    </>
+    </ClientFrame>
   );
 }
 

@@ -4,6 +4,7 @@ import { Cloud, Mail, Phone } from 'lucide-react';
 import { isUuid } from '@/lib/ids';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
+import { ClientFrame } from '@/components/shell/client-frame';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -87,7 +88,7 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
   const archived = row.archived_at !== null;
 
   return (
-    <>
+    <ClientFrame organizationId={row.organization_id} active="contacts">
       <PageHeader
         title={name}
         description={row.title ?? undefined}
@@ -207,7 +208,7 @@ export default async function ContactPage({ params }: { params: Promise<{ contac
 
         <HistoryCard entries={history} />
       </PageBody>
-    </>
+    </ClientFrame>
   );
 }
 
