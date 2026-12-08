@@ -1,11 +1,7 @@
 import type { ReactNode } from 'react';
 import { notFound } from 'next/navigation';
 import { isUuid } from '@/lib/ids';
-import { withTenant } from '@/lib/db/client';
-import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
-import { MobileDrawerButton, Sidebar } from '@/components/shell/sidebar';
-import { loadOrgNav } from '@/lib/nav/org-sidebar';
-import { getSidebarLayout } from '@/lib/nav/sidebar-queries';
+import { ClientFrameView, loadClientFrame } from '@/components/shell/client-frame';
 
 /**
  * Everything inside one client gets the drawer.
@@ -33,47 +29,15 @@ export default async function OrganizationLayout({
 }) {
   const { organizationId } = await params;
   if (!isUuid(organizationId)) notFound();
-  const identity = await getServerIdentity();
 
-  const data = await withTenant(actorOf(identity), async (tx) => {
-    // Read through RLS: an organisation this actor may not see simply matches no
-    // row, so "not there" and "not yours" are one answer.
-    const [org] = await tx<{ id: string; name: string }[]>`
-      SELECT id, name FROM organization WHERE id = ${organizationId}::uuid
-    `;
-    if (!org) return null;
-
-    /*
-     * The drawer's arrangement, loaded HERE for the same reason the counts are:
-     * once per subtree rather than once per page. `customised` is a separate
-     * question from the layout — it decides whether the control offers "follow
-     * the tenant default again", and a layout that happens to equal the default
-     * is not the same as not having one.
-     */
-    const [nav, layout, mine] = await Promise.all([
-      loadOrgNav(tx, org.id),
-      getSidebarLayout(tx),
-      tx<{ n: number }[]>`SELECT count(*)::int AS n FROM user_sidebar`,
-    ]);
-
-    return { org, nav, layout, customised: (mine[0]?.n ?? 0) > 0 };
-  });
+  // Read through RLS: an organisation this actor may not see simply matches no
+  // row, so "not there" and "not yours" are one answer.
+  const data = await loadClientFrame(organizationId);
 
   if (!data) notFound();
 
-  return (
-    <div className="flex min-h-0 flex-1">
-      <Sidebar
-        org={data.org}
-        counts={data.nav.counts}
-        flexibleAssets={data.nav.flexibleAssets}
-        layout={data.layout}
-        customised={data.customised}
-      />
-      <main className="min-w-0 flex-1 overflow-y-auto bg-canvas">
-        <MobileDrawerButton orgName={data.org.name} />
-        {children}
-      </main>
-    </div>
-  );
+  // Called, not mounted as <ClientFrameView>: it is a plain function with no
+  // state, and calling it keeps <Sidebar> in this layout's own element tree,
+  // which is where tests/integration/sidebar.test.ts looks for its props.
+  return ClientFrameView({ data, children });
 }

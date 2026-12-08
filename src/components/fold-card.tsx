@@ -21,7 +21,7 @@ const FOLD_ALL = 'helm:fold-all';
 const storageKey = (id: string) => `helm.fold.${id}`;
 
 export function FoldCard({
-  id, title, badge, summary, children, contentClassName,
+  id, title, badge, summary, action, children, contentClassName,
 }: {
   /** Stable, used for the anchor and the remembered state. */
   id: string;
@@ -29,6 +29,8 @@ export function FoldCard({
   badge?: ReactNode;
   /** Shown under the title whether open or folded. */
   summary?: ReactNode;
+  /** A button beside the header, outside the fold toggle, shown open or folded. */
+  action?: ReactNode;
   children: ReactNode;
   contentClassName?: string;
 }) {
@@ -70,7 +72,7 @@ export function FoldCard({
   const bodyId = `${id}-body`;
   return (
     <Card id={id} className="scroll-mt-20">
-      <CardHeader className={cn('p-0', !open && 'border-b-0')}>
+      <CardHeader className={cn('flex-row items-center gap-2 p-0', action && 'pr-4', !open && 'border-b-0')}>
         <button
           type="button"
           onClick={toggle}
@@ -91,6 +93,7 @@ export function FoldCard({
           />
           <span className="sr-only">{open ? 'Fold' : 'Open'}</span>
         </button>
+        {action && <div className="shrink-0">{action}</div>}
       </CardHeader>
       <CardContent id={bodyId} hidden={!open} className={contentClassName}>
         {children}

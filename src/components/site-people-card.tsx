@@ -5,7 +5,7 @@ import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Loader2, UserPlus, X } from 'lucide-react';
 import { Button } from './ui/button';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { Select } from './ui/field';
 import { ContactForm } from './shell/contact-form';
 import { apiFetch } from '@/lib/ui/api';
@@ -61,17 +61,19 @@ export function SitePeopleCard({
   }
 
   return (
-    <Card>
-      <CardHeader className="flex-row items-center justify-between gap-2">
-        <CardTitle>People here</CardTitle>
-        {canWrite && (
-          <Button variant="secondary" size="sm" onClick={() => setCreating(true)}>
-            <UserPlus aria-hidden />
-            New contact here
-          </Button>
-        )}
-      </CardHeader>
-      <CardContent className="space-y-3 text-sm">
+    <>
+    <FoldCard
+      id="site-people"
+      title="People here"
+      summary={people.length === 0 ? 'Nobody recorded here' : `${people.length} ${people.length === 1 ? 'person' : 'people'}`}
+      contentClassName="space-y-3 text-sm"
+      action={canWrite && (
+        <Button variant="secondary" size="sm" onClick={() => setCreating(true)}>
+          <UserPlus aria-hidden />
+          New contact<span className="hidden sm:inline">&nbsp;here</span>
+        </Button>
+      )}
+    >
         {people.length === 0 ? (
           <p className="text-ink-faint">No contacts are recorded at this location.</p>
         ) : (
@@ -122,7 +124,7 @@ export function SitePeopleCard({
           </div>
         )}
         {error && <p role="alert" className="text-xs text-danger">{error}</p>}
-      </CardContent>
+    </FoldCard>
 
       {canWrite && (
         <ContactForm
@@ -132,6 +134,6 @@ export function SitePeopleCard({
           onOpenChange={setCreating}
         />
       )}
-    </Card>
+    </>
   );
 }

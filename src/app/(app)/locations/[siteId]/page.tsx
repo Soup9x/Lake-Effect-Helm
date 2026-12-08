@@ -1,9 +1,9 @@
-import Link from 'next/link';
 import { notFound } from 'next/navigation';
 import { ExternalLink, Phone } from 'lucide-react';
 import { isUuid } from '@/lib/ids';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
+import { ClientFrame } from '@/components/shell/client-frame';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
@@ -12,6 +12,7 @@ import { HistoryCard } from '@/components/history-card';
 import { listHistory } from '@/lib/history/queries';
 import { SitePageActions } from '@/components/site-page-actions';
 import { SitePeopleCard } from '@/components/site-people-card';
+import { SiteRecordedCard, type RecordedGroup } from '@/components/site-recorded-card';
 import { siteValuesFrom } from '@/lib/sites/values';
 import { categoryBySource, ORG_CATEGORIES } from '@/lib/nav/org-categories';
 import { isClientRole } from '@/lib/ui/roles';
@@ -119,9 +120,22 @@ export default async function LocationPage({ params }: { params: Promise<{ siteI
   const grouped = [...groups.entries()].sort(
     ([a], [b]) => (ORDER.get(a) ?? 999) - (ORDER.get(b) ?? 999) || a.localeCompare(b),
   );
+  const recorded: RecordedGroup[] = [
+    ...(diagrams.length > 0
+      ? [{ key: 'diagrams', label: 'Diagrams', items: diagrams.map((d) => ({ id: d.id, name: d.name, href: `/diagrams/${d.id}` })) }]
+      : []),
+    ...grouped.map(([type, list]) => ({
+      key: type,
+      label: categoryBySource(type)?.label ?? humanise(type),
+      items: list.map((a) => ({
+        id: a.id, name: a.name, href: `/assets/${a.id}`,
+        note: a.status !== 'active' ? a.status : undefined,
+      })),
+    })),
+  ];
 
   return (
-    <>
+    <ClientFrame organizationId={row.organization_id} active="locations">
       <PageHeader
         title={row.name}
         description={row.code ?? undefined}
@@ -202,7 +216,7 @@ export default async function LocationPage({ params }: { params: Promise<{ siteI
 
         <NotesCard endpoint={`/api/sites/${row.id}`} notes={row.notes} canEdit={canWrite} />
 
-        <div className="grid gap-4 lg:grid-cols-2">
+        <div className="grid items-start gap-4 lg:grid-cols-2">
           <SitePeopleCard
             siteId={row.id}
             organizationId={row.organization_id}
@@ -211,50 +225,12 @@ export default async function LocationPage({ params }: { params: Promise<{ siteI
             canWrite={canWrite && row.archived_at === null}
           />
 
-          <Card>
-            <CardHeader>
-              <CardTitle>Recorded here</CardTitle>
-            </CardHeader>
-            <CardContent className="space-y-4 text-sm">
-              {diagrams.length > 0 && (
-                <section className="space-y-1.5">
-                  <h3 className="text-xs font-medium uppercase tracking-wide text-ink-faint">
-                    Diagrams · {diagrams.length}
-                  </h3>
-                  <ul className="space-y-1">
-                    {diagrams.map((d) => (
-                      <li key={d.id}>
-                        <Link href={`/diagrams/${d.id}`} className="text-ink hover:underline">{d.name}</Link>
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              )}
-              {grouped.length === 0 && diagrams.length === 0 && (
-                <p className="text-ink-faint">Nothing is recorded at this location yet.</p>
-              )}
-              {grouped.map(([type, list]) => (
-                <section key={type} className="space-y-1.5">
-                  <h3 className="text-xs font-medium uppercase tracking-wide text-ink-faint">
-                    {categoryBySource(type)?.label ?? humanise(type)} · {list.length}
-                  </h3>
-                  <ul className="space-y-1">
-                    {list.map((a) => (
-                      <li key={a.id} className="flex flex-wrap items-baseline gap-2">
-                        <Link href={`/assets/${a.id}`} className="text-ink hover:underline">{a.name}</Link>
-                        {a.status !== 'active' && <span className="text-xs text-ink-faint">{a.status}</span>}
-                      </li>
-                    ))}
-                  </ul>
-                </section>
-              ))}
-            </CardContent>
-          </Card>
+          <SiteRecordedCard groups={recorded} />
         </div>
 
         <HistoryCard entries={history} />
       </PageBody>
-    </>
+    </ClientFrame>
   );
 }
 

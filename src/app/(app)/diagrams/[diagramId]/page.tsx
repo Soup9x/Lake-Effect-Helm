@@ -3,6 +3,7 @@ import { notFound } from 'next/navigation';
 import { isUuid } from '@/lib/ids';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
+import { ClientFrame } from '@/components/shell/client-frame';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { Badge } from '@/components/ui/badge';
 import { TopologyDesigner } from '@/components/topology-designer';
@@ -70,7 +71,7 @@ export default async function DiagramPage({ params }: { params: Promise<{ diagra
   const archived = row.archived_at !== null;
 
   return (
-    <>
+    <ClientFrame organizationId={row.organization_id} active="diagrams">
       <PageHeader
         title={row.name}
         description={row.description ?? undefined}
@@ -110,6 +111,6 @@ export default async function DiagramPage({ params }: { params: Promise<{ diagra
 
         <TopologyDesigner diagramId={row.id} diagramName={row.name} canEdit={canWrite && !archived} />
       </PageBody>
-    </>
+    </ClientFrame>
   );
 }

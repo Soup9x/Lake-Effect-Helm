@@ -2,6 +2,7 @@ import { notFound } from 'next/navigation';
 import { isUuid } from '@/lib/ids';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
+import { ClientFrame } from '@/components/shell/client-frame';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { DocumentPage } from '@/components/document-page';
 import { readPage } from '@/lib/documents/pages';
@@ -46,7 +47,7 @@ export default async function DocumentPageRoute({ params }: { params: Promise<{ 
   }));
 
   return (
-    <>
+    <ClientFrame organizationId={page.organizationId} active="documents">
       <PageHeader
         title={page.title}
         description={folderPath.length > 0 ? folderPath.join(' / ') : undefined}
@@ -67,6 +68,6 @@ export default async function DocumentPageRoute({ params }: { params: Promise<{ 
           maxBytes={maxUploadBytes()}
         />
       </PageBody>
-    </>
+    </ClientFrame>
   );
 }

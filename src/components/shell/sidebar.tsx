@@ -120,6 +120,8 @@ export function Sidebar({
   flexibleAssets,
   layout,
   customised,
+  active,
+  autoFold = false,
 }: {
   org: { id: string; name: string };
   counts: CategoryCounts;
@@ -128,13 +130,30 @@ export function Sidebar({
   layout: string[];
   /** Whether this person has their own saved layout, so "follow the default" is offered. */
   customised: boolean;
+  /**
+   * The category to light up when the URL is not one of the drawer's own —
+   * a record page such as /locations/[id] (see client-frame.tsx).
+   */
+  active?: string | undefined;
+  /**
+   * Start folded to icons, whatever the saved preference: a record page (one
+   * location, one device...) wants the width for itself, but the client's
+   * sections stay one click away. Opening it here does not change the saved
+   * preference, and the next record opens folded again.
+   */
+  autoFold?: boolean;
 }) {
   const pathname = usePathname() ?? '';
-  const { sidebarCollapsed, toggleSidebar, drawerOpen, setDrawerOpen } = useShell();
-  const [showMore, setShowMore] = useState(false);
-
+  const { sidebarCollapsed: savedCollapsed, toggleSidebar: toggleSaved, drawerOpen, setDrawerOpen } = useShell();
+  const [unfolded, setUnfolded] = useState(false);
+  const sidebarCollapsed = autoFold ? !unfolded : savedCollapsed;
+  const toggleSidebar = autoFold ? () => setUnfolded((v) => !v) : toggleSaved;
   const base = `/organizations/${org.id}`;
   const { primary, more: secondary } = splitSidebar(layout);
+  const isActive = (slug: string) => pathname === `${base}/${slug}` || active === slug;
+  // A record page for a category that lives under "More" opens it, so the
+  // lit row is visible.
+  const [showMore, setShowMore] = useState(() => secondary.some((c) => c.slug === active));
   // Slid in over the page on a phone, the drawer is always the labelled one:
   // it is a menu there, and icons alone would make it a puzzle.
   const collapsed = sidebarCollapsed && !drawerOpen;
@@ -238,7 +257,7 @@ export function Sidebar({
               label={category.label}
               iconName={category.icon}
               count={counts[category.slug] ?? 0}
-              active={pathname === `${base}/${category.slug}`}
+              active={isActive(category.slug)}
               collapsed={collapsed}
             />
           ))}
@@ -255,7 +274,7 @@ export function Sidebar({
                   label={type.name}
                   iconName={type.icon}
                   count={type.count}
-                  active={pathname === `${base}/flexible/${type.id}`}
+                  active={isActive(`flexible/${type.id}`)}
                   collapsed={collapsed}
                 />
               ))}
@@ -294,7 +313,7 @@ export function Sidebar({
                   label={category.label}
                   iconName={category.icon}
                   count={counts[category.slug] ?? 0}
-                  active={pathname === `${base}/${category.slug}`}
+                  active={isActive(category.slug)}
                   collapsed={collapsed}
                 />
               ))}
