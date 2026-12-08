@@ -148,6 +148,10 @@ export interface Action1Profile {
   agentStatus?: string;
   /** SUCCESS within 7 days, WARNING 8 to 30, ERROR longer ago. */
   onlineStatus?: string;
+  /** Its own last check-in (1500), for "not checking in". */
+  lastSeenAt?: string;
+  /** Set by helm.mark_agent_retired(); never by mapProfile. */
+  retiredAt?: string;
   lastLoggedInUser?: string;
   lastBootAt?: string;
   needsReboot?: boolean;
@@ -175,6 +179,7 @@ export function mapProfile(endpoint: Action1Endpoint): Action1Profile {
   set('agentStatus', text(endpoint.status, 40));
   const online = text(endpoint.online_status, 20)?.toUpperCase();
   if (online && STATUS.test(online)) profile.onlineStatus = online;
+  set('lastSeenAt', action1Time(endpoint.last_seen));
   set('lastLoggedInUser', text(endpoint.user, 200));
   set('lastBootAt', action1Time(endpoint.last_boot_time));
   const reboot = text(endpoint.reboot_required, 10)?.toLowerCase();

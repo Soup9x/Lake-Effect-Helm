@@ -46,6 +46,7 @@ import { accountEmailJob } from './account-email';
 import { proxmoxSyncJob } from './proxmox-sync';
 import { action1SyncJob } from './action1-sync';
 import { sentinelOneSyncJob } from './sentinelone-sync';
+import { deviceCheckinNoticesJob } from './device-checkins';
 import type { Job } from './runtime';
 
 export function allJobs(): Job[] {
@@ -97,5 +98,6 @@ export function allJobs(): Job[] {
     action1SyncJob(),
     // SentinelOne agent sync (1340). Idle until a connection is saved.
     sentinelOneSyncJob(),
+    deviceCheckinNoticesJob(),
   ];
 }

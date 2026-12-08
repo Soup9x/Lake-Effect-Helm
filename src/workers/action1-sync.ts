@@ -261,6 +261,14 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
       const outcome = await withTenant(
         actor,
         async (tx) => {
+          // A merged-away endpoint stays merged away (1500). Action1 gives no
+          // install date, so a reinstall is never recognised on its own here.
+          const [claim] = await tx<{ claim: string }[]>`
+            SELECT helm.claim_agent(
+              ${connectionId}::uuid, 'action1_device', ${organizationId}::uuid, ${mapped.externalId},
+              NULL, NULL, NULL) AS claim
+          `;
+          if (claim?.claim === 'superseded') return 'skipped' as const;
           const [result] = await tx<{ outcome: 'created' | 'updated' | 'unchanged' }[]>`
             SELECT outcome FROM helm.upsert_action1_device(
               ${connectionId}::uuid, ${organizationId}::uuid, ${mapped.externalId},

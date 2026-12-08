@@ -102,6 +102,7 @@ async function syncSentinelOne(ctx: JobContext): Promise<JobResult> {
             ${tx.json({
               unchanged: counts.unchanged, sites: counts.sites, mapped_sites: counts.mappedSites,
               retired: counts.retired, threats: counts.threats,
+              reinstalled: counts.reinstalled, superseded: counts.superseded,
             })})
         `,
         { role: 'worker' },
@@ -141,6 +142,10 @@ interface SyncCounts {
   sites: number;
   mappedSites: number;
   retired: number;
+  /** Agents recognised as a reinstall of a linked one (1500). */
+  reinstalled: number;
+  /** Agents replaced on their device, skipped (1500). */
+  superseded: number;
   firstError: string | null;
   /** Unresolved threats stored, or null when they could not be read. */
   threats: number | null;
@@ -239,7 +244,7 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
 
   const counts: SyncCounts = {
     seen: agents.length, created: 0, updated: 0, unchanged: 0, skipped: 0, failed: 0,
-    sites: sites.length, mappedSites: mapping.size, retired: 0, firstError: null,
+    sites: sites.length, mappedSites: mapping.size, retired: 0, reinstalled: 0, superseded: 0, firstError: null,
     threats: null, threatsError,
   };
 
@@ -247,27 +252,52 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     const mapped = mapAgent(agent);
     const organizationId = mapped.siteId ? mapping.get(mapped.siteId) : undefined;
     if (!organizationId || isRetired(agent)) {
-      if (isRetired(agent)) counts.retired += 1;
+      if (isRetired(agent)) {
+        counts.retired += 1;
+        // Say so on the device it was linked to, if any (1500), so the device
+        // reads "decommissioned in SentinelOne" rather than just going quiet.
+        await withTenant(
+          actor,
+          async (tx) => tx`SELECT helm.mark_agent_retired(${connectionId}::uuid, 'sentinelone_agent', ${mapped.externalId})`,
+          { role: 'worker' },
+        ).catch((error) => log.warn('could not mark agent retired', describeError(error)));
+      }
       counts.skipped += 1;
       continue;
     }
 
     try {
       // One transaction per agent, so one bad record cannot undo the rest.
+      const profile = { ...mapProfile(agent), helmClientId: organizationId };
       const outcome = await withTenant(
         actor,
         async (tx) => {
+          // A reinstalled agent takes over its device's link; the agent it
+          // replaced is skipped from then on (1500).
+          const [claim] = await tx<{ claim: string }[]>`
+            SELECT helm.claim_agent(
+              ${connectionId}::uuid, 'sentinelone_agent', ${organizationId}::uuid, ${mapped.externalId},
+              ${(mapped.values.serial_number as string | undefined) ?? null},
+              ${profile.lastActiveAt ?? null}::timestamptz, ${profile.registeredAt ?? null}::timestamptz) AS claim
+          `;
+          if (claim?.claim === 'superseded') return 'superseded' as const;
           const [result] = await tx<{ outcome: 'created' | 'updated' | 'unchanged' }[]>`
             SELECT outcome FROM helm.upsert_sentinelone_device(
               ${connectionId}::uuid, ${organizationId}::uuid, ${mapped.externalId},
               ${mapped.sha256}, ${mapped.name}, ${mapped.deviceType}::device_type,
-              ${tx.json(mapped.values)}, ${tx.json(mapProfile(agent) as never)})
+              ${tx.json(mapped.values)}, ${tx.json(profile as never)})
           `;
+          if (claim?.claim === 'reinstalled') counts.reinstalled += 1;
           return result?.outcome ?? 'unchanged';
         },
         { role: 'worker' },
       );
-      counts[outcome] += 1;
+      if (outcome === 'superseded') {
+        counts.superseded += 1;
+        counts.skipped += 1;
+      } else {
+        counts[outcome] += 1;
+      }
     } catch (error) {
       counts.failed += 1;
       const described = describeError(error);

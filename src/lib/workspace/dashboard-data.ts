@@ -150,11 +150,12 @@ export interface DeviceAttentionRow {
  *
  *   NinjaOne   offline · critical patches pending · needs a reboot ·
  *              a volume under 10% free · antivirus off or out of date
- *   Action1    agent not connected · not seen for 30+ days (onlineStatus
- *              ERROR) · critical updates missing · needs a reboot ·
+ *   Action1    agent not connected · not seen for the check-in threshold
+ *              (1500, default 14 days) · critical updates missing · needs a reboot ·
  *              vulnerability status ERROR
  *   SentinelOne active threats or infected · isolated from the network ·
- *              not active for 30+ days · agent health problem (operational
+ *              not active for the check-in threshold · decommissioned ·
+ *              agent health problem (operational
  *              state other than enabled) · reboot needed to finish a fix
  *
  * The antivirus test matches NinjaOne's wording loosely ("OFF", "DISABLED",
@@ -178,8 +179,16 @@ export async function listDevicesNeedingAttention(
              array_remove(ARRAY[
                CASE WHEN ei.external_type = 'ninja_device'
                          AND (p ->> 'offline') = 'true' THEN 'Offline' END,
+               -- Each agent's own last check-in against the threshold set
+               -- under Integrations → Device check-ins (1500). Action1 rows
+               -- written before 1500 have no lastSeenAt: fall back to ERROR.
                CASE WHEN ei.external_type = 'action1_device'
-                         AND (p ->> 'onlineStatus') = 'ERROR' THEN 'Not seen in 30+ days' END,
+                         AND coalesce(helm.agent_last_seen(ei.external_type, p) < now() - make_interval(days => st.days),
+                                      (p ->> 'onlineStatus') = 'ERROR')
+                    THEN 'Not seen in ' || st.days || '+ days' END,
+               CASE WHEN p ? 'retiredAt' THEN CASE ei.external_type
+                      WHEN 'sentinelone_agent' THEN 'Decommissioned in SentinelOne'
+                      ELSE 'Removed from Action1' END END,
                CASE WHEN ei.external_type = 'action1_device'
                          AND p ? 'agentStatus' AND (p ->> 'agentStatus') !~* '^connected$'
                     THEN 'Agent ' || lower(p ->> 'agentStatus') END,
@@ -193,8 +202,8 @@ export async function listDevicesNeedingAttention(
                          AND (p ->> 'networkStatus') = 'disconnected' THEN 'Isolated from the network' END,
                CASE WHEN ei.external_type = 'sentinelone_agent'
                          AND (p ->> 'lastActiveAt') IS NOT NULL
-                         AND (p ->> 'lastActiveAt')::timestamptz < now() - interval '30 days'
-                    THEN 'Not seen in 30+ days' END,
+                         AND helm.agent_last_seen(ei.external_type, p) < now() - make_interval(days => st.days)
+                    THEN 'Not seen in ' || st.days || '+ days' END,
                CASE WHEN ei.external_type = 'sentinelone_agent' AND p ? 'operationalState'
                     THEN 'Agent ' || replace(p ->> 'operationalState', '_', ' ') END,
                CASE WHEN ei.external_type = 'sentinelone_agent'
@@ -224,6 +233,7 @@ export async function listDevicesNeedingAttention(
              ], NULL) AS issues
       FROM external_identity ei
       CROSS JOIN LATERAL (SELECT ei.profile AS p) prof
+      CROSS JOIN (SELECT helm.device_stale_after_days() AS days) st
       WHERE ei.external_type IN ('ninja_device', 'action1_device', 'sentinelone_agent')
         AND jsonb_typeof(ei.profile) = 'object'
     ),
@@ -241,7 +251,7 @@ export async function listDevicesNeedingAttention(
     SELECT n.id AS node_id, n.name, o.id AS organization_id, o.name AS organization_name,
            pn.issues, pn.sources,
            EXISTS (SELECT 1 FROM unnest(pn.issues) i
-                   WHERE i ~ '^(Offline|Not seen|Agent|Antivirus|Infected|Isolated)' OR i ~ 'critical|threat') AS serious,
+                   WHERE i ~ '^(Offline|Not seen|Agent|Antivirus|Infected|Isolated|Decommissioned|Removed)' OR i ~ 'critical|threat') AS serious,
            count(*) OVER ()::int AS total
     FROM per_node pn
     JOIN asset_node n ON n.id = pn.node_id AND n.archived_at IS NULL
@@ -253,7 +263,7 @@ export async function listDevicesNeedingAttention(
   // Worst first within a device, so the line reads in order of urgency.
   const rank = (issue: string) =>
     /threat|^Infected|^Isolated/.test(issue) ? 0
-      : /^(Offline|Not seen|Agent)/.test(issue) ? 0
+      : /^(Offline|Not seen|Agent|Decommissioned|Removed)/.test(issue) ? 0
       : /critical/.test(issue) ? 1
       : /^Antivirus|^Vulnerab/.test(issue) ? 2
       : /^Disk/.test(issue) ? 3
