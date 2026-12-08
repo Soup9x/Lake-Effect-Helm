@@ -51,7 +51,7 @@ export default async function LocationPage({ params }: { params: Promise<{ siteI
     const [row] = await tx<SiteRow[]>`
       SELECT s.id, s.organization_id, o.name AS organization_name,
              s.name, s.code, s.is_primary, s.address_line1, s.address_line2, s.city, s.region,
-             s.postal_code, s.country, s.timezone, s.main_phone, s.after_hours_phone,
+             s.postal_code, s.country, s.timezone, s.main_phone, s.after_hours_phone, s.phone_on_overview,
              ARRAY(SELECT abbrev(ip) FROM unnest(s.public_ips) AS ip) AS public_ips,
              s.access_notes, s.physical_security, s.notes, s.updated_at, s.archived_at
       FROM site s

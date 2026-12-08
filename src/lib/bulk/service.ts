@@ -596,6 +596,83 @@ function translateMoveError(error: unknown): unknown {
   return error;
 }
 
+// ---------------------------------------------------------------------------
+// Pointing a selection at a location
+// ---------------------------------------------------------------------------
+
+/** What can be pointed at a location: a client's entries and its people. */
+export type LocationTarget = 'node' | 'contact';
+
+/**
+ * Point every selected entry or contact at one location, or at none.
+ *
+ * Asked for after address lookup made adding a client's real locations quick:
+ * the configurations already documented then needed telling which building
+ * they are in, one at a time otherwise.
+ *
+ * THE SAME CLIENT, ALWAYS. site_id's foreign key only checks the tenant, so
+ * nothing in the schema stops a device of one client naming another client's
+ * building; a single-item PATCH has never been offered one to pick. Here the
+ * UPDATE matches a row only when its organization_id is the location's, so a
+ * selection that strays into another client comes up short and is refused
+ * whole, like every bulk action. Archived rows are left out too, as their own
+ * PATCH refuses them.
+ */
+export async function bulkSetLocation(
+  tx: HelmTx,
+  target: LocationTarget,
+  ids: string[],
+  siteId: string | null,
+  actorId: string,
+): Promise<BulkOutcome> {
+  const selection = normaliseSelection(ids);
+
+  let organizationId: string | null = null;
+  if (siteId !== null) {
+    // Through RLS: a location this person cannot see is "no such location".
+    const [site] = await tx<{ organization_id: string }[]>`
+      SELECT organization_id FROM site
+      WHERE id = ${siteId}::uuid AND deleted_at IS NULL AND archived_at IS NULL
+    `;
+    if (!site) throw ApiError.invalid('That location does not exist, or is archived. Nothing was changed.');
+    organizationId = site.organization_id;
+  }
+
+  const sameClient = (column: string) =>
+    organizationId === null ? tx`TRUE` : tx`${tx(column)} = ${organizationId}::uuid`;
+
+  const rows = await runSelection(
+    () =>
+      target === 'node'
+        ? tx<{ id: string }[]>`
+            UPDATE asset_node SET site_id = ${siteId}::uuid, updated_at = now(), updated_by = ${actorId}::uuid
+            WHERE id = ANY(${selection}::uuid[]) AND archived_at IS NULL AND ${sameClient('organization_id')}
+            RETURNING id
+          `
+        : tx<{ id: string }[]>`
+            UPDATE contact SET site_id = ${siteId}::uuid, updated_at = now(), updated_by = ${actorId}::uuid
+            WHERE id = ANY(${selection}::uuid[]) AND deleted_at IS NULL AND archived_at IS NULL
+              AND ${sameClient('organization_id')}
+            RETURNING id
+          `,
+    selection,
+    'move',
+  ).catch((error: unknown) => {
+    // requireAll's sentence says "not yours"; here the likelier reason is a
+    // row of another client or an archived one, so say all three.
+    if (error instanceof ApiError && error.status === 403 && organizationId !== null) {
+      const refused = (error.details as { refused?: string[] } | undefined)?.refused?.length;
+      throw ApiError.forbidden(
+        `${refused ?? 'Some'} of ${selection.length} selected items can't go there: they belong to another client, ` +
+          'are archived, or are not yours to change. Nothing was changed.',
+        error.details,
+      );
+    }
+    throw error;
+  });
+  return rows;
+}
+
 /** The entity type a bulk audit row names. 'document' spans two tables; named for the list. */
 export function auditEntity(target: BulkTarget): string {
   switch (target) {

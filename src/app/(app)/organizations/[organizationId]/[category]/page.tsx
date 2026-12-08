@@ -331,7 +331,7 @@ export default async function CategoryPage({
         id: string; updated_at: Date; archived: boolean; tags: string[];
       })[]>`
         SELECT id, name, code, is_primary, address_line1, address_line2, city, region, postal_code,
-               country, timezone, main_phone, after_hours_phone,
+               country, timezone, main_phone, after_hours_phone, phone_on_overview,
                ARRAY(SELECT abbrev(ip) FROM unnest(public_ips) AS ip) AS public_ips,
                access_notes, physical_security, notes, updated_at, tags,
                archived_at IS NOT NULL AS archived
@@ -766,6 +766,9 @@ export default async function CategoryPage({
         // A domain has no username or vault entry for those two columns to
         // show, so they would be a dash on every row; its dates replace them.
         // A licence has neither either; its seats take their place.
+        // "Move to location…" on a selection: every entry kind carries a
+        // site_id, and so does a contact.
+        locations={category.kind === 'node' || category.source === 'contact' ? sites : undefined}
         omitColumns={category.source === 'domain' || category.source === 'license' ? ['secondary', 'extra'] : undefined}
       />
       </DocumentsLayoutSwitch>

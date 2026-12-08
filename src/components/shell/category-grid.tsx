@@ -155,6 +155,7 @@ export function CategoryGrid({
   omitColumns,
   archivable = true,
   documents,
+  locations,
 }: {
   records: readonly CategoryRecord[];
   total: number;
@@ -178,6 +179,8 @@ export function CategoryGrid({
   archivable?: boolean | undefined;
   /** Documents only: turns on moving between folders. */
   documents?: DocumentsContext | undefined;
+  /** A client's live locations: offers "Move to location…" on entries and contacts. */
+  locations?: readonly { id: string; name: string }[] | undefined;
 }) {
   const params = useSearchParams();
   const query = params?.get('q') ?? '';
@@ -573,6 +576,7 @@ export function CategoryGrid({
           deletable={deletable}
           move={canMove ? { onMoveTo: () => setMoving(chosen.map(asItem)), onCut: cutSelection } : undefined}
           moveOnly={chosenFolders}
+          locations={locations}
           // Clears both halves: this copy, which hides the bar, and the
           // table's own set, which owns the checkboxes.
           onClear={() => {

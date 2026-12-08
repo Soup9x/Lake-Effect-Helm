@@ -17,6 +17,8 @@ const patchSchema = z
     timezone: z.string().trim().max(64).nullable().optional(),
     mainPhone: z.string().trim().max(40).nullable().optional(),
     afterHoursPhone: z.string().trim().max(40).nullable().optional(),
+    /** List the main number under "Who to call" on the client overview (1490). */
+    phoneOnOverview: z.boolean().optional(),
     /** Informal context, bounded at 4000 characters by a CHECK in 0370. */
     notes: z.string().trim().max(4000).nullable().optional(),
     accessNotes: z.string().trim().max(4000).nullable().optional(),
@@ -83,6 +85,7 @@ export const PATCH = tenantRoute(
         timezone          = ${body.timezone === undefined ? tx`timezone` : body.timezone},
         main_phone        = ${body.mainPhone === undefined ? tx`main_phone` : body.mainPhone},
         after_hours_phone = ${body.afterHoursPhone === undefined ? tx`after_hours_phone` : body.afterHoursPhone},
+        phone_on_overview = COALESCE(${body.phoneOnOverview ?? null}::boolean, phone_on_overview),
         notes             = ${body.notes === undefined ? tx`notes` : body.notes},
         access_notes      = ${body.accessNotes === undefined ? tx`access_notes` : body.accessNotes},
         physical_security = ${body.physicalSecurity === undefined ? tx`physical_security` : body.physicalSecurity},

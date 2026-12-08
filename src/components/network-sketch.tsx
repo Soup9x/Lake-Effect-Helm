@@ -13,7 +13,7 @@ import { useMemo, useState, useTransition } from 'react';
 import Link from 'next/link';
 import { useRouter } from 'next/navigation';
 import { Radar, Workflow } from 'lucide-react';
-import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
+import { FoldCard } from './fold-card';
 import { Badge } from './ui/badge';
 import { Button } from './ui/button';
 import { apiFetch, type Feedback } from '@/lib/ui/api';
@@ -31,21 +31,35 @@ export function NetworkSketch({ organizationId, sketch, sites, canWrite }: {
   const remote = sketch.locations.filter((l) => l.remote);
   if (sketch.locations.length === 0) return null;
 
+  // Folded by default, like the Integrations cards, so the Networks list is
+  // what the page opens on; the header still says whether anything is waiting.
+  const open = sketch.locations.flatMap((l) => l.subnets)
+    .filter((sub) => !sub.dismissed && sub.status !== 'recorded').length;
+  const summary = [
+    `${here.length} ${here.length === 1 ? 'location' : 'locations'}`,
+    remote.length > 0 ? `${remote.length} seen from elsewhere` : null,
+    open > 0 ? `${open} ${open === 1 ? 'range' : 'ranges'} to review` : 'nothing new to review',
+  ].filter(Boolean).join(' · ');
+
   return (
-    <Card className="mb-4">
-      <CardHeader className="gap-1">
-        <CardTitle className="flex items-center gap-2">
-          <Radar className="size-4 text-brand" aria-hidden />
-          Network sketch
-          <Badge tone="brand">Suggested</Badge>
-        </CardTitle>
+    <div className="mb-4">
+      <FoldCard
+        id="network-sketch"
+        title={
+          <>
+            <Radar className="size-4 text-brand" aria-hidden />
+            Network sketch
+          </>
+        }
+        badge={<Badge tone="brand">Suggested</Badge>}
+        summary={summary}
+        contentClassName="space-y-6"
+      >
         <p className="text-sm text-ink-muted">
           Worked out from what this client&rsquo;s machines report to SentinelOne, NinjaOne and Action1:
           which public IP each location is behind, and the LAN ranges and gateways inside it.
           Nothing is saved until you add it.
         </p>
-      </CardHeader>
-      <CardContent className="space-y-6">
         {here.map((location) => (
           <LocationBlock key={location.key} organizationId={organizationId} location={location} sites={sites} canWrite={canWrite} />
         ))}
@@ -68,8 +82,8 @@ export function NetworkSketch({ organizationId, sketch, sites, canWrite }: {
           {sketch.withGateway === 0 && ' No machine has reported its gateway yet: SentinelOne sends gateways from its next sync.'}
           {sketch.skipped.stale > 0 && ` ${sketch.skipped.stale} machine${sketch.skipped.stale === 1 ? '' : 's'} not seen for 30 days ${sketch.skipped.stale === 1 ? 'is' : 'are'} left out.`}
         </p>
-      </CardContent>
-    </Card>
+      </FoldCard>
+    </div>
   );
 }
 

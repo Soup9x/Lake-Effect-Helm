@@ -115,7 +115,12 @@ export function SiteForm({
         // The list clears to empty, never to null.
         if (payload.publicIps === null) payload.publicIps = [];
       } else {
-        payload = { organizationId, isPrimary: cleaned.isPrimary, publicIps: cleaned.publicIps };
+        payload = {
+          organizationId,
+          isPrimary: cleaned.isPrimary,
+          phoneOnOverview: cleaned.phoneOnOverview,
+          publicIps: cleaned.publicIps,
+        };
         for (const [key, value] of Object.entries(cleaned)) {
           if (typeof value === 'string' && value.trim()) payload[key] = value.trim();
         }
@@ -274,6 +279,20 @@ export function SiteForm({
                 <Label htmlFor="site-after-hours">After-hours phone</Label>
                 <Input id="site-after-hours" value={values.afterHoursPhone}
                   onChange={(e) => set('afterHoursPhone', e.target.value)} maxLength={40} />
+              </div>
+              <div className="sm:col-span-2">
+                <label className="flex items-center gap-2 text-sm text-ink">
+                  <input
+                    type="checkbox"
+                    checked={values.phoneOnOverview}
+                    onChange={(e) => set('phoneOnOverview', e.target.checked)}
+                    className="size-4 rounded border-border-strong"
+                  />
+                  Show the main phone under Who to call on the client&rsquo;s overview
+                </label>
+                <FieldHint className="mt-1">
+                  Listed with this location&rsquo;s name, so whoever is on a call can ring the right building.
+                </FieldHint>
               </div>
               <div className="sm:col-span-2">
                 <Label htmlFor="site-public-ips">Public IP addresses</Label>

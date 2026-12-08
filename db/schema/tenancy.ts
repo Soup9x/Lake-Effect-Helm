@@ -90,6 +90,8 @@ export const site = pgTable('site', {
 
   mainPhone: text('main_phone'),
   afterHoursPhone: text('after_hours_phone'),
+  /** 1490: list main_phone under "Who to call" on the client overview. */
+  phoneOnOverview: boolean('phone_on_overview').notNull().default(true),
   accessNotes: text('access_notes'),
   physicalSecurity: text('physical_security'),
   /** Informal context. `accessNotes` is how to get in; this is everything else. */

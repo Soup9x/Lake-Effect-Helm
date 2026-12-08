@@ -2,13 +2,15 @@
 
 import { useCallback, useRef, useState, useTransition } from 'react';
 import { useRouter } from 'next/navigation';
-import { AlertTriangle, Archive, ArchiveRestore, CopyPlus, FileDown, FolderInput, Loader2, Scissors, Tag, Trash2, X } from 'lucide-react';
+import {
+  AlertTriangle, Archive, ArchiveRestore, CopyPlus, FileDown, FolderInput, Loader2, MapPin, Scissors, Tag, Trash2, X,
+} from 'lucide-react';
 import { useDismissable } from '@/lib/ui/use-dismissable';
 import { apiFetch } from '@/lib/ui/api';
 import { withStepUp } from '@/lib/ui/step-up';
 import { useStepUp } from './step-up-dialog';
 import { Button } from './ui/button';
-import { FieldHint, Input, Label } from './ui/field';
+import { FieldHint, Input, Label, Select } from './ui/field';
 import { Modal } from './ui/modal';
 
 /**
@@ -49,6 +51,7 @@ export function BulkBar({
   deletable = false,
   move,
   moveOnly = false,
+  locations,
 }: {
   target: BulkTarget;
   ids: string[];
@@ -70,6 +73,11 @@ export function BulkBar({
    * here: a folder has no tags, no archive and no export of its own.
    */
   moveOnly?: boolean;
+  /**
+   * A client's live locations: offers "Move to location…" on a selection of
+   * entries or contacts, pointing them all at one (POST /api/bulk/location).
+   */
+  locations?: readonly { id: string; name: string }[] | undefined;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
@@ -136,6 +144,10 @@ export function BulkBar({
               Cut
             </Button>
           </>
+        )}
+
+        {locations && !archived && !moveOnly && (target === 'node' || target === 'contact') && (
+          <LocationPopover target={target} ids={ids} locations={locations} onSubmit={post} busy={busy !== null} />
         )}
 
         {managed && <TagPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
@@ -271,6 +283,88 @@ function TagPopover({
     </div>
   );
 }
+
+/**
+ * "Move to location…": one of the client's locations, or none, for every
+ * selected entry or contact. The server refuses the whole selection if any of
+ * it belongs to another client or is archived.
+ */
+function LocationPopover({
+  target,
+  ids,
+  locations,
+  onSubmit,
+  busy,
+}: {
+  target: 'node' | 'contact';
+  ids: string[];
+  locations: readonly { id: string; name: string }[];
+  onSubmit: Submit;
+  busy: boolean;
+}) {
+  const [open, setOpen] = useState(false);
+  // '' is "choose one"; NONE clears the location.
+  const [siteId, setSiteId] = useState('');
+  const container = useRef<HTMLDivElement>(null);
+  const trigger = useRef<HTMLButtonElement>(null);
+  useDismissable(open, useCallback(() => setOpen(false), []), container, trigger);
+
+  return (
+    <div className="relative" ref={container}>
+      <Button ref={trigger} variant="secondary" size="sm" disabled={busy} onClick={() => setOpen((v) => !v)}>
+        <MapPin className="size-4" aria-hidden />
+        Move to location…
+      </Button>
+
+      {open && (
+        <div
+          role="dialog"
+          aria-label="Move to location"
+          className="absolute bottom-full left-0 z-30 mb-2 w-72 rounded-md border border-border bg-surface-raised p-3 shadow-lg"
+        >
+          <Label htmlFor="bulk-location">Location</Label>
+          <Select id="bulk-location" value={siteId} autoFocus onChange={(e) => setSiteId(e.target.value)}>
+            <option value="" disabled>Choose a location</option>
+            {locations.map((site) => (
+              <option key={site.id} value={site.id}>{site.name}</option>
+            ))}
+            <option value={NO_LOCATION}>No location</option>
+          </Select>
+          <FieldHint>
+            {locations.length === 0
+              ? 'This client has no locations yet. Add them under Locations first.'
+              : `Every selected ${target === 'contact' ? 'contact' : 'item'} will point here, replacing its current location.`}
+          </FieldHint>
+          <div className="mt-2 flex justify-end gap-2">
+            <Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+              Cancel
+            </Button>
+            <Button
+              variant="primary"
+              size="sm"
+              disabled={siteId === ''}
+              onClick={async () => {
+                const ok = await onSubmit(
+                  '/api/bulk/location',
+                  { target, ids, siteId: siteId === NO_LOCATION ? null : siteId },
+                  'Moved',
+                );
+                if (ok) {
+                  setSiteId('');
+                  setOpen(false);
+                }
+              }}
+            >
+              Move
+            </Button>
+          </div>
+        </div>
+      )}
+    </div>
+  );
+}
+
+const NO_LOCATION = 'none';
 
 function ExportPopover({
   target,
