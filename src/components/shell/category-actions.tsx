@@ -34,6 +34,7 @@ import { NewAssetForm } from '../new-asset-form';
 import { ConfigurationForm } from '../configuration-form';
 import { NewSecretForm } from '../new-secret-form';
 import { SiteForm } from '../site-form';
+import { FindLocationsDialog } from '../find-locations-dialog';
 import { DiagramForm } from '../diagram-form';
 import { Button } from '../ui/button';
 import { createFormFor } from '@/lib/nav/org-categories';
@@ -73,6 +74,7 @@ export function CategoryActions({
   const form = createFormFor(category, nodeType);
   const [creating, setCreating] = useState(false);
   const [importing, setImporting] = useState(false);
+  const [finding, setFinding] = useState(false);
 
   return (
     <>
@@ -80,6 +82,15 @@ export function CategoryActions({
         <Button variant="action" size="sm" onClick={() => setImporting(true)}>
           Import
         </Button>
+      )}
+      {/* Address lookup (1480): add several of the client's places at once. */}
+      {canCreate && form === 'site' && (
+        <Button variant="action" size="sm" onClick={() => setFinding(true)}>
+          Find locations
+        </Button>
+      )}
+      {finding && (
+        <FindLocationsDialog organizationId={organizationId} open={finding} onOpenChange={setFinding} />
       )}
       {canCreate && (
         <Button variant="cta" size="sm" onClick={() => setCreating(true)}>
