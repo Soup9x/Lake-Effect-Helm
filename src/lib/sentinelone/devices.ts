@@ -139,6 +139,19 @@ export interface SentinelOneProfile {
   /** Whether the agent is talking to the console now. */
   online?: boolean;
   lastActiveAt?: string;
+  /** When this agent was installed: how a reinstall is told apart (1500). */
+  registeredAt?: string;
+  /**
+   * The Helm client the agent's SentinelOne site maps to, written by the sync
+   * (1500). Differs from the device's own client when the site was mapped
+   * elsewhere after the device was made, which the device page points out.
+   */
+  helmClientId?: string;
+  /**
+   * Set by helm.mark_agent_retired() when the console reports the agent
+   * decommissioned or uninstalled (1500). Never written by mapProfile.
+   */
+  retiredAt?: string;
   infected?: boolean;
   activeThreats?: number;
   /** connected, disconnected (isolated by SentinelOne), connecting, disconnecting. */
@@ -230,6 +243,7 @@ export function mapProfile(agent: SentinelOneAgent): SentinelOneProfile {
   set('agentUpToDate', bool(agent.isUpToDate));
   set('online', bool(agent.isActive));
   set('lastActiveAt', s1Time(agent.lastActiveDate));
+  set('registeredAt', s1Time(agent.registeredAt));
   set('infected', bool(agent.infected));
   set('activeThreats', count(agent.activeThreats));
   set('networkStatus', text(agent.networkStatus, 30)?.toLowerCase());

@@ -121,6 +121,7 @@ describe('the From Action1 card', () => {
       orgId: LAPTOP.organization_id,
       agentStatus: 'Connected',
       onlineStatus: 'SUCCESS',
+      lastSeenAt: '2026-10-29T12:22:11.000Z',
       lastLoggedInUser: 'ACME\\reception',
       lastBootAt: '2026-10-27T07:01:00.000Z',
       needsReboot: true,

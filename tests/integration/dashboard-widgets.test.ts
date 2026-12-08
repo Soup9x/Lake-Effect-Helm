@@ -307,7 +307,7 @@ describe('devices needing attention', () => {
 
     const globex = rows.find((r) => r.nodeId === IDS.globexServer)!;
     expect(globex.issues).toEqual(
-      expect.arrayContaining(['Agent disconnected', 'Not seen in 30+ days', '1 critical update']),
+      expect.arrayContaining(['Agent disconnected', 'Not seen in 14+ days', '1 critical update']),
     );
   });
 

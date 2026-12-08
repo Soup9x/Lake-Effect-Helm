@@ -520,3 +520,41 @@ export const placeLookupSetting = pgTable('place_lookup_setting', {
   updatedAt: tstz('updated_at').notNull().defaultNow(),
   updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
 });
+
+/** When an agent counts as not checking in, and the bell (1500). */
+export const deviceCheckinSetting = pgTable('device_checkin_setting', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenant.id, { onDelete: 'cascade' }),
+  staleAfterDays: integer('stale_after_days').notNull().default(14),
+  notify: boolean('notify').notNull().default(false),
+  notifiedThrough: tstz('notified_through'),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
+});
+
+/** Agent ids a device replaced, by a recognised reinstall or a Merge (1500). */
+export const externalIdentitySuperseded = pgTable('external_identity_superseded', {
+  tenantId: uuid('tenant_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  externalType: text('external_type').notNull(),
+  externalId: text('external_id').notNull(),
+  nodeId: uuid('node_id').notNull(),
+  reason: text('reason').notNull(),
+  lastSeenAt: tstz('last_seen_at'),
+  supersededAt: tstz('superseded_at').notNull().defaultNow(),
+  supersededBy: uuid('superseded_by').references(() => appUser.id, { onDelete: 'set null' }),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.externalType, t.externalId] }),
+  index('external_identity_superseded_node_idx').on(t.nodeId),
+]);
+
+/** Device check hints a person dismissed (1500). */
+export const deviceCheckDismissal = pgTable('device_check_dismissal', {
+  tenantId: uuid('tenant_id').notNull(),
+  organizationId: uuid('organization_id').notNull(),
+  nodeId: uuid('node_id').notNull(),
+  key: text('key').notNull(),
+  dismissedBy: uuid('dismissed_by').references(() => appUser.id, { onDelete: 'set null' }),
+  dismissedAt: tstz('dismissed_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.nodeId, t.key] }),
+]);

@@ -52,6 +52,8 @@ import { ProxmoxProfileCard } from '@/components/proxmox-profile-card';
 import type { ProxmoxProfile } from '@/lib/proxmox/machines';
 import { proxmoxResourceUrl } from '@/lib/proxmox/links';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
+import { DeviceChecksCard } from '@/components/device-checks-card';
+import { readDeviceChecks } from '@/lib/devices/checkins';
 import { DEFAULT_URL_MATCH, URL_MATCH_LABELS, readCredentialUrls } from '@/lib/credentials/urls';
 import { detailFieldsFor, subnetMaskOf } from '@/lib/assets/detail-fields';
 import { ExternalCheckNote, type ExternalCheckState } from '@/components/external-check-note';
@@ -389,7 +391,12 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       ORDER BY ei.last_synced_at DESC LIMIT 1
     `;
 
+    // Check-ins, likely duplicates and location hints (1500).
+    const checks = node.node_type === 'device' ? await readDeviceChecks(tx, node.id) : null;
+    const [wide] = await tx<{ wide: boolean }[]>`SELECT helm.is_tenant_wide() AS wide`;
+
     return {
+      checks, tenantWide: wide?.wide ?? false,
       synced, ninjaProfile: ninjaProfile ?? null, action1Profile: action1Profile ?? null,
       sentinelOneProfile: sentinelOneProfile ?? null, proxmoxProfile: proxmoxProfile ?? null,
       node, detail: detailRows.shown, detailRaw: detailRows.raw, edges, secrets, sites, record, template, schedules, runs, diagrams,
@@ -410,7 +417,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
 
   if (!data) notFound();
   const {
-    synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile,
+    checks, tenantWide, synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile,
     node, detail, detailRaw, edges, secrets, sites, record, template, schedules, runs, diagrams, totp, canReveal, canManageSeed, canChangePassword,
     canAuthorProcedures, canRunChecklists, assignable, checkSetting, checkRow,
     attachments, documents, canDeleteAttachments, device, history,
@@ -935,6 +942,17 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
         ) : wideDetails ? (
           <>
             {detailsCard}
+            {checks && (checks.agents.length > 0 || checks.duplicates.length > 0 || checks.location
+              || checks.client || checks.superseded.length > 0) && (
+              <DeviceChecksCard
+                nodeId={node.id}
+                name={node.name}
+                organizationId={node.organization_id}
+                checks={checks}
+                canWrite={canWrite}
+                canMerge={canWrite && tenantWide}
+              />
+            )}
             {ninjaProfile && (
               <NinjaProfileCard
                 profile={ninjaProfile.profile}

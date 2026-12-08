@@ -19,6 +19,7 @@ import { maxUploadBytes } from '@/lib/documents/limits';
 import { importSpecFor, templateFor } from '@/lib/import/specs';
 import { isClientRole } from '@/lib/ui/roles';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
+import { checkinCells } from '@/lib/devices/checkins';
 import { readNetworkSketch } from '@/lib/network-sketch/queries';
 import { NetworkSketch } from '@/components/network-sketch';
 
@@ -117,6 +118,8 @@ export default async function CategoryPage({
         ORDER BY n.name
         LIMIT 500
       `;
+      // Each device's newest agent check-in, or why it is quiet (1500).
+      const checkins = await checkinCells(tx, organizationId);
       const [totalRow] = await tx<{ n: string; shared: string; internal: string }[]>`
         SELECT count(*)::text AS n,
                count(*) FILTER (WHERE NOT is_internal_only)::text AS shared,
@@ -149,6 +152,7 @@ export default async function CategoryPage({
             serial: r.serial_number,
             expires: r.warranty_expires_at ? r.warranty_expires_at.toISOString().slice(0, 10) : null,
             location: r.site_name,
+            checkin: checkins.get(r.id) ?? null,
           },
         })),
       };
@@ -737,6 +741,7 @@ export default async function CategoryPage({
                 { key: 'serial', header: 'Serial number' },
                 { key: 'expires', header: 'Expires', secondary: true },
                 { key: 'location', header: 'Location', secondary: true },
+                { key: 'checkin', header: 'Last check-in', secondary: true },
               ]
             : category.source === 'domain'
               ? [

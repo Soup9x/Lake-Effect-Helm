@@ -766,6 +766,25 @@ const PAGES: { name: string; load: () => Promise<unknown> }[] = [
       }),
   },
   {
+    name: 'the Device check-ins page',
+    load: async () =>
+      (await import('../../src/app/(app)/global/checkins/page')).default({ searchParams: p({}) }),
+  },
+  {
+    name: 'the Device check-ins page, one client, one section',
+    load: async () =>
+      (await import('../../src/app/(app)/global/checkins/page')).default({
+        searchParams: p({ client: IDS.orgAcme, show: 'duplicates' }),
+      }),
+  },
+  {
+    name: 'the Device check-ins page, with a nonsense client and section',
+    load: async () =>
+      (await import('../../src/app/(app)/global/checkins/page')).default({
+        searchParams: p({ client: 'not-a-uuid', show: 'nope' }),
+      }),
+  },
+  {
     name: 'the Global Credentials list',
     load: async () =>
       (await import('../../src/app/(app)/global/credentials/page')).default({ searchParams: p({}) }),
