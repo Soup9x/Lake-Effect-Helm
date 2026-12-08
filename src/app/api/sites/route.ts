@@ -18,6 +18,8 @@ const createSchema = z.object({
   timezone: z.string().trim().max(64).optional(),
   mainPhone: z.string().trim().max(40).optional(),
   afterHoursPhone: z.string().trim().max(40).optional(),
+  /** List the main number under "Who to call" on the client overview (1490). */
+  phoneOnOverview: z.boolean().default(true),
   /** Informal context, bounded at 4000 characters by a CHECK in 0370. */
   notes: z.string().trim().max(4000).optional(),
   accessNotes: z.string().trim().max(4000).optional(),
@@ -105,7 +107,7 @@ export const POST = tenantRoute(
           tenant_id, organization_id, name, code, is_primary,
           address_line1, address_line2, city, region, postal_code, country,
           timezone, main_phone, after_hours_phone, notes, access_notes, physical_security,
-          public_ips, created_by, updated_by
+          public_ips, phone_on_overview, created_by, updated_by
         )
         VALUES (
           ${identity.tenantId}::uuid, ${body.organizationId}::uuid, ${body.name},
@@ -115,7 +117,7 @@ export const POST = tenantRoute(
           ${body.country.toUpperCase()}, ${body.timezone ?? null},
           ${body.mainPhone ?? null}, ${body.afterHoursPhone ?? null},
           ${body.notes ?? null}, ${body.accessNotes ?? null}, ${body.physicalSecurity ?? null},
-          ${body.publicIps}::inet[], ${identity.actorId}::uuid, ${identity.actorId}::uuid
+          ${body.publicIps}::inet[], ${body.phoneOnOverview}, ${identity.actorId}::uuid, ${identity.actorId}::uuid
         )
         RETURNING id, name
       `;

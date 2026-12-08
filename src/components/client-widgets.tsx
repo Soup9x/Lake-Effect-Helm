@@ -25,7 +25,7 @@
  * them to the browser.
  */
 import Link from 'next/link';
-import { Clock, Flame, History, PhoneCall, ScrollText, ShieldHalf } from 'lucide-react';
+import { Clock, Flame, History, MapPin, PhoneCall, ScrollText, ShieldHalf } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
 import { categoryBySource } from '@/lib/nav/org-categories';
@@ -421,6 +421,15 @@ export interface ImportantContact extends ContactFlags {
   phone: string | null;
 }
 
+/** A location's main number, as "Who to call" lists it. */
+export interface SitePhone {
+  id: string;
+  name: string;
+  phone: string;
+  afterHoursPhone: string | null;
+  isPrimary: boolean;
+}
+
 /**
  * Who to call, out of the flags the contact table already carries.
  *
@@ -442,10 +451,17 @@ export function ImportantContactsWidget({
   contacts,
   totalContacts,
   organizationId,
+  sitePhones = [],
 }: {
   contacts: readonly ImportantContact[];
   totalContacts: number;
   organizationId: string;
+  /**
+   * Each location's main number, labelled with its name (1490). Already
+   * filtered to locations with a number and "show on overview" on, primary
+   * first. Above the people: the switchboard is usually the first call.
+   */
+  sitePhones?: readonly SitePhone[];
 }) {
   const ranked = importantContacts(contacts);
 
@@ -464,6 +480,34 @@ export function ImportantContactsWidget({
         ) : undefined
       }
     >
+      {sitePhones.length > 0 && (
+        <ul className="mb-3 space-y-2 border-b border-border pb-3" aria-label="Location phone numbers">
+          {sitePhones.map((site) => (
+            <li key={site.id} className="space-y-0.5">
+              <div className="flex flex-wrap items-baseline gap-x-2">
+                <MapPin className="size-3.5 shrink-0 self-center text-ink-faint" aria-hidden />
+                <Link href={`/locations/${site.id}`} className="text-ink hover:underline">
+                  {site.name}
+                </Link>
+                {site.isPrimary && <Badge tone="brand">Main location</Badge>}
+              </div>
+              <div className="flex flex-wrap gap-x-3 text-xs">
+                <a href={`tel:${site.phone}`} className="text-brand hover:underline">
+                  {site.phone}
+                </a>
+                {site.afterHoursPhone && (
+                  <span className="text-ink-muted">
+                    After hours{' '}
+                    <a href={`tel:${site.afterHoursPhone}`} className="text-brand hover:underline">
+                      {site.afterHoursPhone}
+                    </a>
+                  </span>
+                )}
+              </div>
+            </li>
+          ))}
+        </ul>
+      )}
       {ranked.length === 0 ? (
         <Nothing>
           {totalContacts === 0

@@ -19,6 +19,10 @@ export interface OrgRow {
   website: string | null; onboarded_at: Date | null; notes: string | null;
   tags: string[];
   logo_url: string | null;
+  /** Archived clients still open, with a banner to restore or delete them. */
+  archived_at: Date | null;
+  /** The MSP's own organisation: never offered Archive (integration secrets live there). */
+  is_msp_internal: boolean;
   /** Whether 0680's organization_logo holds bytes for this client. */
   has_logo: boolean;
 }
@@ -27,7 +31,7 @@ export interface SiteRow {
   id: string; name: string; code: string | null; is_primary: boolean;
   address_line1: string | null; address_line2: string | null;
   city: string | null; region: string | null; postal_code: string | null; country: string;
-  timezone: string | null; main_phone: string | null; after_hours_phone: string | null;
+  timezone: string | null; main_phone: string | null; after_hours_phone: string | null; phone_on_overview: boolean;
   public_ips: string[]; access_notes: string | null; physical_security: string | null;
   notes: string | null;
 }
@@ -84,7 +88,7 @@ export interface HealthRow {
 export async function readOrganization(tx: HelmTx, organizationId: string): Promise<OrgRow | undefined> {
   const [row] = await tx<OrgRow[]>`
       SELECT id, name, legal_name, status::text, relationship::text, industry, employee_count,
-             timezone, website, onboarded_at, notes, tags, logo_url,
+             timezone, website, onboarded_at, notes, tags, logo_url, archived_at, is_msp_internal,
              -- EXISTS rather than a join: one bit is wanted, the bytes are
              -- never read here, and organization_logo is RLS-scoped in its own
              -- right so an invisible client contributes nothing.
@@ -99,7 +103,7 @@ export async function readOrganization(tx: HelmTx, organizationId: string): Prom
 export function listSites(tx: HelmTx, organizationId: string): Promise<SiteRow[]> {
   return tx<SiteRow[]>`
         SELECT id, name, code, is_primary, address_line1, address_line2, city, region, postal_code,
-               country, timezone, main_phone, after_hours_phone,
+               country, timezone, main_phone, after_hours_phone, phone_on_overview,
                ARRAY(SELECT abbrev(ip) FROM unnest(public_ips) AS ip) AS public_ips,
                access_notes, physical_security, notes
         FROM site WHERE organization_id = ${organizationId}::uuid AND deleted_at IS NULL AND archived_at IS NULL

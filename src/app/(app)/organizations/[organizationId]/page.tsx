@@ -10,6 +10,7 @@ import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { SiteForm } from '@/components/site-form';
 import { siteValuesFrom } from '@/lib/sites/values';
+import { ArchivedClientBanner, ClientArchiveButton } from '@/components/client-archive-control';
 import { siteAddress } from '@/lib/sites/address';
 import { CredentialEditForm } from '@/components/credential-edit-form';
 import { readCredentialUrls } from '@/lib/credentials/urls';
@@ -182,6 +183,7 @@ export default async function OrganizationPage({
       health, pinned, folders, documents, pages,
       recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, sentinelone, proxmox,
       canWriteOrganization: session.permissions.includes('organization:write'),
+      canDeleteOrganization: session.permissions.includes('organization:delete'),
       canDeleteDocuments: session.permissions.includes('asset:delete'),
       canReadAudit: session.permissions.includes('audit:read'),
       /*
@@ -214,7 +216,7 @@ export default async function OrganizationPage({
     organization, sites, contacts, assets, credentials, expiries, lifecycle, health, pinned,
     folders, documents, pages, recentlyUpdated, recentlyViewed, activity, runs,
     canDeleteDocuments, canReadAudit, canSeeAccessCounts,
-    documentationHealth, canWriteOrganization, ninja, action1, sentinelone, proxmox,
+    documentationHealth, canWriteOrganization, canDeleteOrganization, ninja, action1, sentinelone, proxmox,
   } = data;
 
   // Which image the avatar loads, and the same rule the clients list and the
@@ -340,10 +342,32 @@ export default async function OrganizationPage({
             <Button asChild variant="secondary" size="sm">
               <Link href={`/exports?organizationId=${organization.id}`}>Export documentation</Link>
             </Button>
+            {/*
+              Archive, then (Super Administrator) delete from the banner below.
+              Not offered on the MSP's own organisation, which holds every
+              integration's secrets.
+            */}
+            {canWriteOrganization && !organization.archived_at && !organization.is_msp_internal && (
+              <ClientArchiveButton organizationId={organization.id} name={organization.name} />
+            )}
           </div>
         }
       />
       <PageBody>
+        {organization.archived_at && (
+          <ArchivedClientBanner
+            organizationId={organization.id}
+            name={organization.name}
+            canRestore={canWriteOrganization}
+            canDelete={canDeleteOrganization}
+            counts={{
+              assets: assets.length,
+              secrets: credentials.length,
+              sites: sites.length,
+              contacts: contacts.length,
+            }}
+          />
+        )}
         {/*
           The client's own tags, which were displayed nowhere but the client
           LIST — the one place you cannot act on a single client. Adding a tag
@@ -474,6 +498,19 @@ export default async function OrganizationPage({
           <ImportantContactsWidget
             organizationId={organization.id}
             totalContacts={contacts.length}
+            // listSites is already primary first, then by name.
+            sitePhones={sites.flatMap((site) => {
+              const phone = site.main_phone?.trim();
+              return site.phone_on_overview && phone
+                ? [{
+                    id: site.id,
+                    name: site.name,
+                    phone,
+                    afterHoursPhone: site.after_hours_phone?.trim() || null,
+                    isPrimary: site.is_primary,
+                  }]
+                : [];
+            })}
             contacts={contacts.map((contact) => ({
               id: contact.id,
               name: [contact.first_name, contact.last_name].filter(Boolean).join(' '),

@@ -42,12 +42,12 @@ export async function copySites(actor: ActorRef, ids: readonly string[]): Promis
         INSERT INTO site (
           tenant_id, organization_id, name, code, is_primary,
           address_line1, address_line2, city, region, postal_code, country, latitude, longitude, timezone,
-          main_phone, after_hours_phone, access_notes, physical_security, notes, public_ips, tags,
+          main_phone, after_hours_phone, phone_on_overview, access_notes, physical_security, notes, public_ips, tags,
           created_by, updated_by
         )
         SELECT tenant_id, organization_id, left(name || ' (copy)', 200), NULL, false,
                address_line1, address_line2, city, region, postal_code, country, latitude, longitude, timezone,
-               main_phone, after_hours_phone, access_notes, physical_security, notes, public_ips, tags,
+               main_phone, after_hours_phone, phone_on_overview, access_notes, physical_security, notes, public_ips, tags,
                ${actor.actorId}::uuid, ${actor.actorId}::uuid
         FROM site WHERE id = ${source.id}::uuid
         RETURNING id, name

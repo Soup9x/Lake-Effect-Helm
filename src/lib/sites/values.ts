@@ -19,6 +19,8 @@ export interface SiteValues extends Record<string, FieldValue> {
   timezone: string;
   mainPhone: string;
   afterHoursPhone: string;
+  /** List the main number under "Who to call" on the client overview (1490). */
+  phoneOnOverview: boolean;
   /** One per line while editing; cleaned before it is compared or sent (0840). */
   publicIps: string[];
   accessNotes: string;
@@ -39,6 +41,7 @@ export const BLANK_SITE: SiteValues = {
   timezone: '',
   mainPhone: '',
   afterHoursPhone: '',
+  phoneOnOverview: true,
   publicIps: [],
   accessNotes: '',
   physicalSecurity: '',
@@ -50,7 +53,9 @@ export function siteValuesFrom(row: {
   name: string; code: string | null; is_primary: boolean;
   address_line1: string | null; address_line2: string | null; city: string | null; region: string | null;
   postal_code: string | null; country: string; timezone: string | null;
-  main_phone: string | null; after_hours_phone: string | null; public_ips: string[] | null;
+  main_phone: string | null; after_hours_phone: string | null;
+  /** Absent on queries that predate 1490; treated as on. */
+  phone_on_overview?: boolean | null; public_ips: string[] | null;
   access_notes: string | null; physical_security: string | null; notes: string | null;
 }): SiteValues {
   return {
@@ -66,6 +71,7 @@ export function siteValuesFrom(row: {
     timezone: row.timezone ?? '',
     mainPhone: row.main_phone ?? '',
     afterHoursPhone: row.after_hours_phone ?? '',
+    phoneOnOverview: row.phone_on_overview ?? true,
     publicIps: row.public_ips ?? [],
     accessNotes: row.access_notes ?? '',
     physicalSecurity: row.physical_security ?? '',
