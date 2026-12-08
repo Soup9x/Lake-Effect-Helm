@@ -36,5 +36,8 @@ export default async function OrganizationLayout({
 
   if (!data) notFound();
 
-  return <ClientFrameView data={data}>{children}</ClientFrameView>;
+  // Called, not mounted as <ClientFrameView>: it is a plain function with no
+  // state, and calling it keeps <Sidebar> in this layout's own element tree,
+  // which is where tests/integration/sidebar.test.ts looks for its props.
+  return ClientFrameView({ data, children });
 }
