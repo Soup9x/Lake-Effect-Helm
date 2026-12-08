@@ -1,6 +1,7 @@
 'use client';
 
-import { useCallback, useRef, useState, useTransition } from 'react';
+import { useCallback, useEffect, useRef, useState, useSyncExternalStore, useTransition } from 'react';
+import { createPortal } from 'react-dom';
 import { useRouter } from 'next/navigation';
 import {
   AlertTriangle, Archive, ArchiveRestore, CopyPlus, FileDown, FolderInput, Loader2, MapPin, Scissors, Tag, Trash2, X,
@@ -32,9 +33,16 @@ const NOUNS: Record<BulkTarget, string> = {
 /**
  * The bar that appears when something is selected.
  *
- * Fixed to the bottom rather than pushed into the page, because a selection
- * made at row 80 of a client list has its actions at row 1 otherwise, and the
- * person scrolls back up to find out what they can do.
+ * Fixed to the bottom of the SCREEN rather than pushed into the page, because
+ * a selection made at row 80 of a client list has its actions at row 1
+ * otherwise, and the person scrolls back up to find out what they can do.
+ *
+ * It is portalled to <body> with position: fixed. It used to be `sticky`, which
+ * never stuck: a client's <main> has overflow-y-auto but the WINDOW scrolls
+ * (see the organization layout), so the sticky box was pinned inside a <main>
+ * as tall as the whole list and sat under the last row. Fixed does not care
+ * which ancestor scrolls. A spacer is left in the page so the bar never hides
+ * the last rows once the person scrolls to the end.
  *
  * Every action reports what the server said, INCLUDING a refusal naming how
  * many items were not the caller's to touch. The server refuses the whole
@@ -120,95 +128,127 @@ export function BulkBar({
     }
   }
 
+  const mounted = useSyncExternalStore(subscribeNothing, () => true, () => false);
+  // The spacer matches the bar's real height: on a phone the actions wrap onto
+  // two or three lines, and a fixed guess would leave the last rows under it.
+  const barRef = useRef<HTMLElement>(null);
+  const [barHeight, setBarHeight] = useState(0);
+  const shown = mounted && ids.length > 0;
+  useEffect(() => {
+    const el = barRef.current;
+    if (!shown || !el) return;
+    const observer = new ResizeObserver(() => setBarHeight(el.offsetHeight));
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [shown]);
+
   if (ids.length === 0) return null;
 
-  return (
-    <div className="sticky bottom-4 z-20 mx-auto flex w-fit max-w-full flex-col gap-2">
-      <div className="flex flex-wrap items-center gap-2 rounded-full border border-border-strong bg-surface-raised px-3 py-2 shadow-lg">
-        <span className="px-1 text-sm font-medium text-ink">{label}</span>
-
-        {move && (
-          <>
-            <Button variant="secondary" size="sm" disabled={busy !== null} onClick={move.onMoveTo}>
-              <FolderInput className="size-4" aria-hidden />
-              Move to…
-            </Button>
+  const bar = (
+    <section
+      ref={barRef}
+      aria-label="Selection actions"
+      className="pointer-events-none fixed inset-x-0 bottom-[max(1rem,env(safe-area-inset-bottom))] z-30 flex justify-center px-3"
+    >
+      <div className="pointer-events-auto flex w-fit max-w-full flex-col gap-2">
+        <div className="flex flex-wrap items-center gap-2 rounded-2xl border border-border-strong bg-surface-raised px-3 py-2 shadow-lg">
+          <span className="px-1 text-sm font-medium text-ink">{label}</span>
+  
+          {move && (
+            <>
+              <Button variant="secondary" size="sm" disabled={busy !== null} onClick={move.onMoveTo}>
+                <FolderInput className="size-4" aria-hidden />
+                Move to…
+              </Button>
+              <Button
+                variant="secondary"
+                size="sm"
+                disabled={busy !== null}
+                onClick={move.onCut}
+                title="Cut (Ctrl+X), then open another folder and Paste here"
+              >
+                <Scissors className="size-4" aria-hidden />
+                Cut
+              </Button>
+            </>
+          )}
+  
+          {locations && !archived && !moveOnly && (target === 'node' || target === 'contact') && (
+            <LocationPopover target={target} ids={ids} locations={locations} onSubmit={post} busy={busy !== null} />
+          )}
+  
+          {managed && <TagPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
+  
+          {managed && (
             <Button
               variant="secondary"
               size="sm"
               disabled={busy !== null}
-              onClick={move.onCut}
-              title="Cut (Ctrl+X), then open another folder and Paste here"
+              onClick={() =>
+                void post('/api/bulk/archive', { target, ids, archived: !archived }, archived ? 'Restored' : 'Archived')
+              }
             >
-              <Scissors className="size-4" aria-hidden />
-              Cut
+              {archived ? <ArchiveRestore className="size-4" aria-hidden /> : <Archive className="size-4" aria-hidden />}
+              {archived ? 'Restore' : 'Archive'}
             </Button>
-          </>
-        )}
-
-        {locations && !archived && !moveOnly && (target === 'node' || target === 'contact') && (
-          <LocationPopover target={target} ids={ids} locations={locations} onSubmit={post} busy={busy !== null} />
-        )}
-
-        {managed && <TagPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
-
-        {managed && (
-          <Button
-            variant="secondary"
-            size="sm"
-            disabled={busy !== null}
-            onClick={() =>
-              void post('/api/bulk/archive', { target, ids, archived: !archived }, archived ? 'Restored' : 'Archived')
-            }
+          )}
+  
+          {managed && <ExportPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
+  
+          {copyable && !moveOnly && !archived && target !== 'client' && target !== 'vault' && (
+            <CopyAction
+              target={target}
+              ids={ids}
+              busy={busy !== null}
+              onDone={(count) => {
+                setError(null);
+                setDone(`Copied ${count} ${noun}${count === 1 ? '' : 's'}.`);
+                onClear();
+                startTransition(() => router.refresh());
+              }}
+              onError={(message) => { setDone(null); setError(message); }}
+            />
+          )}
+  
+          {deletable && !moveOnly && target !== 'client' && (
+            <DeleteAction target={target} ids={ids} onSubmit={post} busy={busy !== null} />
+          )}
+  
+          <button
+            type="button"
+            onClick={onClear}
+            className="rounded-full p-1.5 text-ink-faint hover:bg-surface-sunken hover:text-ink"
           >
-            {archived ? <ArchiveRestore className="size-4" aria-hidden /> : <Archive className="size-4" aria-hidden />}
-            {archived ? 'Restore' : 'Archive'}
-          </Button>
+            <X className="size-4" aria-hidden />
+            <span className="sr-only">Clear selection</span>
+          </button>
+        </div>
+  
+        {error && (
+          <p role="alert" className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">
+            {error}
+          </p>
         )}
-
-        {managed && <ExportPopover target={target} ids={ids} onSubmit={post} busy={busy !== null} />}
-
-        {copyable && !moveOnly && !archived && target !== 'client' && target !== 'vault' && (
-          <CopyAction
-            target={target}
-            ids={ids}
-            busy={busy !== null}
-            onDone={(count) => {
-              setError(null);
-              setDone(`Copied ${count} ${noun}${count === 1 ? '' : 's'}.`);
-              onClear();
-              startTransition(() => router.refresh());
-            }}
-            onError={(message) => { setDone(null); setError(message); }}
-          />
+        {done && (
+          <p role="status" className="rounded-md border border-ok/30 bg-ok/5 px-3 py-2 text-xs text-ok">
+            {done}
+          </p>
         )}
-
-        {deletable && !moveOnly && target !== 'client' && (
-          <DeleteAction target={target} ids={ids} onSubmit={post} busy={busy !== null} />
-        )}
-
-        <button
-          type="button"
-          onClick={onClear}
-          className="rounded-full p-1.5 text-ink-faint hover:bg-surface-sunken hover:text-ink"
-        >
-          <X className="size-4" aria-hidden />
-          <span className="sr-only">Clear selection</span>
-        </button>
       </div>
-
-      {error && (
-        <p role="alert" className="rounded-md border border-danger/30 bg-danger/5 px-3 py-2 text-xs text-danger">
-          {error}
-        </p>
-      )}
-      {done && (
-        <p role="status" className="rounded-md border border-ok/30 bg-ok/5 px-3 py-2 text-xs text-ok">
-          {done}
-        </p>
-      )}
-    </div>
+    </section>
   );
+
+  return (
+    <>
+      {/* Room at the end of the list for the bar, so it never covers the last rows. */}
+      <div aria-hidden style={{ height: barHeight ? barHeight + 32 : 80 }} />
+      {mounted && createPortal(bar, document.body)}
+    </>
+  );
+}
+
+function subscribeNothing() {
+  return () => undefined;
 }
 
 type Submit = (path: string, body: unknown, verb: string) => Promise<boolean>;
