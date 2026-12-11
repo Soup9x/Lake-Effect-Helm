@@ -22,6 +22,8 @@ import { Badge } from './ui/badge';
 import { formatBytes, type DocumentRow } from '@/lib/ui/documents';
 import { formatDate } from '@/lib/ui/format';
 import { apiFetch, type ApiRequest } from '@/lib/ui/api';
+import { isPdf, viewHref } from '@/lib/ui/pdf';
+import Link from 'next/link';
 
 export function NodeAttachmentsCard({
   nodeId,
@@ -113,7 +115,13 @@ export function NodeAttachmentsCard({
             {shown.map((a) => (
               <li key={a.id} className="flex flex-wrap items-center gap-2 py-1.5 text-sm">
                 <FileIcon className="size-4 shrink-0 text-ink-faint" aria-hidden />
-                <span className="min-w-0 flex-1 truncate text-ink">{a.filename}</span>
+                {isPdf(a.contentType, a.filename) ? (
+                  <Link href={viewHref(a.id)} className="min-w-0 flex-1 truncate text-ink hover:underline" title={`Open ${a.filename}`}>
+                    {a.filename}
+                  </Link>
+                ) : (
+                  <span className="min-w-0 flex-1 truncate text-ink">{a.filename}</span>
+                )}
                 {a.archived && <Badge tone="neutral">Archived</Badge>}
                 <span className="text-xs text-ink-faint">
                   {formatBytes(a.byteSize)} · {formatDate(a.uploadedAt)}

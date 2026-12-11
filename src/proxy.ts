@@ -32,9 +32,11 @@ export const config = {
       /*
        * Pages only. Not the API (JSON, and files with their own policies), not
        * /embed/ (the Homarr page sets a stricter one naming who may frame it),
-       * not Next.js's static files or the icons.
+       * not pdf.js's worker and data files (public/pdfjs/: a worker takes the
+       * policy of its own response, and this one's would forbid the WebAssembly
+       * image decoders), not Next.js's static files or the icons.
        */
-      source: '/((?!api/|embed/|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|ico|webmanifest)$).*)',
+      source: '/((?!api/|embed/|pdfjs/|_next/static|_next/image|favicon.ico|.*\\.(?:png|svg|ico|webmanifest)$).*)',
       missing: [
         { type: 'header', key: 'next-router-prefetch' },
         { type: 'header', key: 'purpose', value: 'prefetch' },

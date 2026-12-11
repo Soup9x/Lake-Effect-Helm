@@ -26,6 +26,8 @@ import { apiFetch, type ApiRequest } from '@/lib/ui/api';
 import { formatBytes, type DocumentRow } from '@/lib/ui/documents';
 import { formatDate, formatDateTime } from '@/lib/ui/format';
 import type { Dependency, Dependent } from '@/lib/documents/links';
+import { isPdf, viewHref } from '@/lib/ui/pdf';
+import Link from 'next/link';
 
 export interface PageProps {
   page: {
@@ -222,9 +224,16 @@ export function DocumentPage({ page, attachments, dependencies, dependents, canW
                   <li key={a.id} className="flex items-center gap-2 py-1.5">
                     <FileIcon className="size-4 shrink-0 text-ink-faint" aria-hidden />
                     <span className="min-w-0 flex-1">
-                      <span className={a.archived ? 'block truncate text-ink-faint line-through' : 'block truncate text-ink'}>
-                        {a.filename}
-                      </span>
+                      {isPdf(a.contentType, a.filename) ? (
+                        <Link href={viewHref(a.id)} title={`Open ${a.filename}`}
+                              className={a.archived ? 'block truncate text-ink-faint line-through hover:underline' : 'block truncate text-ink hover:underline'}>
+                          {a.filename}
+                        </Link>
+                      ) : (
+                        <span className={a.archived ? 'block truncate text-ink-faint line-through' : 'block truncate text-ink'}>
+                          {a.filename}
+                        </span>
+                      )}
                       <span className="block text-xs text-ink-faint">{formatBytes(a.byteSize)} · {formatDate(a.uploadedAt)}</span>
                     </span>
                     <a href={`/api/documents/${a.id}/download`} download={a.filename}

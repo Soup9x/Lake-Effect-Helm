@@ -1,4 +1,5 @@
 import { notFound } from 'next/navigation';
+import { downloadHref, fileHref } from '@/lib/ui/pdf';
 import { contactTags, type ContactFlags } from '@/lib/contacts/tags';
 import { siteValuesFrom } from '@/lib/sites/values';
 import { siteAddress } from '@/lib/sites/address';
@@ -514,7 +515,9 @@ export default async function CategoryPage({
         ...docs.map<CategoryRecord>((d) => ({
           id: d.id,
           name: d.filename,
-          href: `/api/documents/${d.id}/download`,
+          // A PDF opens in Helm's viewer; anything else downloads, as before.
+          href: fileHref({ id: d.id, contentType: d.content_type, filename: d.filename }),
+          downloadHref: downloadHref(d.id),
           secondary: d.content_type,
           extra: `${Math.max(1, Math.round(d.byte_size / 1024))} KB`,
           internalOnly: d.is_internal_only,

@@ -24,6 +24,10 @@
  *              and the diagram editor's exports. No other origin: logos and
  *              avatars are served by Helm.
  * connect-src  Helm only. Nothing a page runs may send data anywhere else.
+ * worker-src   Helm only: the PDF viewer's pdf.js worker, /pdfjs/. Said
+ *              outright rather than left to the fallback through script-src,
+ *              where browsers disagree about how 'strict-dynamic' treats a
+ *              worker (Chromium allows it; the others are less clear).
  * frame-ancestors 'none', with X-Frame-Options: DENY beside it (next.config.ts).
  *
  * In development React needs eval for its error overlay, and the dev server
@@ -42,6 +46,7 @@ export function contentSecurityPolicy(nonce: string, development: boolean): stri
     "img-src 'self' data: blob:",
     "font-src 'self' data:",
     `connect-src 'self'${development ? ' ws: wss:' : ''}`,
+    "worker-src 'self'",
     "object-src 'none'",
     "base-uri 'self'",
     "form-action 'self'",
