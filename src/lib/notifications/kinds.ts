@@ -107,7 +107,8 @@ export const KIND_LABELS: Record<NotificationKind, { title: string; hint: string
   operations: {
     title: 'The machinery needs looking at',
     hint: 'A sync that keeps failing means documentation going quietly stale. '
-      + 'Also covers a tenant key being rotated or retired.',
+      + 'Also covers a tenant key being rotated or retired, and the Helm '
+      + 'server running low on disk space.',
   },
 };
 

@@ -212,3 +212,34 @@ describe('the Cloudflare Worker', () => {
     expect(kv.size).toBe(0);
   });
 });
+
+describe('disk space (1510)', () => {
+  const GB = 1024 ** 3;
+  const sample = (freeGb: number, totalGb = 100, minutesAgo = 3) => ({
+    source: 'worker' as const,
+    measuredAt: ago(minutesAgo),
+    disks: [{ key: 'a', holds: ['Database and documents' as const], totalBytes: totalGb * GB, freeBytes: freeGb * GB, usedBytes: (totalGb - freeGb) * GB }],
+  });
+
+  it('is ok with room, and lists the disk', () => {
+    const answer = assessWatchdog(facts({ disks: [sample(50)] }));
+    expect(answer.status).toBe('ok');
+    expect(answer.disks).toEqual([{ holds: ['Database and documents'], freeBytes: 50 * GB, totalBytes: 100 * GB, freePercent: 50, state: 'ok' }]);
+  });
+
+  it('warns when low and is critical when almost full', () => {
+    expect(codes(facts({ disks: [sample(8)] }))).toEqual(['disk_low']);
+    const critical = assessWatchdog(facts({ disks: [sample(2)] }));
+    expect(critical.problems.map((p) => [p.code, p.severity])).toEqual([['disk_critical', 'critical']]);
+    expect(critical.problems[0]!.message).toContain('2.0 GB free of 100 GB');
+  });
+
+  it('follows the tenant\'s levels, and ignores measurements over two hours old', () => {
+    expect(codes(facts({ disks: [sample(8)], diskLimits: { warnPercent: 5, warnGb: 0 } }))).toEqual([]);
+    expect(codes(facts({ disks: [sample(8, 100, 180)] }))).toEqual([]);
+  });
+
+  it('reads facts from before 1510 without disks', () => {
+    expect(assessWatchdog(facts()).disks).toEqual([]);
+  });
+});
