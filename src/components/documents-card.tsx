@@ -67,6 +67,8 @@ import {
   type FolderRow,
   type FolderTreeNode,
 } from '@/lib/ui/documents';
+import { isPdf, viewHref } from '@/lib/ui/pdf';
+import Link from 'next/link';
 
 type Pending =
   | { kind: 'folder-rename'; id: string; value: string }
@@ -425,9 +427,16 @@ export function DocumentsCard({
                 >
                   <FileIcon className="size-4 shrink-0 text-ink-faint" aria-hidden />
                   <span className="min-w-0 flex-1 truncate">
-                    <span className={cn('font-medium', doc.archived ? 'text-ink-muted' : 'text-ink')}>
-                      {doc.filename}
-                    </span>
+                    {isPdf(doc.contentType, doc.filename) ? (
+                      <Link href={viewHref(doc.id)} title={`Open ${doc.filename}`}
+                            className={cn('font-medium hover:underline', doc.archived ? 'text-ink-muted' : 'text-ink')}>
+                        {doc.filename}
+                      </Link>
+                    ) : (
+                      <span className={cn('font-medium', doc.archived ? 'text-ink-muted' : 'text-ink')}>
+                        {doc.filename}
+                      </span>
+                    )}
                     {/*
                       Who put this here, which is the question a second
                       technician asks about a file they did not upload. The

@@ -18,6 +18,8 @@ export interface RowAction {
   label: string;
   icon: typeof Pencil;
   href?: string | undefined;
+  /** With href: a file download (the filename the browser falls back to). */
+  download?: string | undefined;
   onClick?: (() => void) | undefined;
   tone?: 'default' | 'danger';
 }
@@ -34,7 +36,7 @@ export function RowActionIcons({ actions }: { actions: readonly RowAction[] }) {
             : 'text-ink-faint hover:bg-surface-sunken hover:text-ink',
         );
         return action.href ? (
-          <a key={action.label} href={action.href} className={className} title={action.label} aria-label={action.label}>
+          <a key={action.label} href={action.href} download={action.download} className={className} title={action.label} aria-label={action.label}>
             <action.icon className="size-3.5" aria-hidden />
           </a>
         ) : (

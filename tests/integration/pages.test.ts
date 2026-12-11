@@ -90,6 +90,8 @@ let flexibleTypeId = '';
 let runId = '';
 /** Set in beforeAll: a written document (0810), because its page takes one in its path. */
 let pageId = '';
+/** Set in beforeAll: the PDF the viewer page (/documents/files/[id]) opens. */
+let pdfId = '';
 /** Set in beforeAll: the folder both live in, for the Documents directory's folder view. */
 let renderedFolderId = '';
 /** Set in beforeAll: a contact (0850), because the contact page takes one in its path. */
@@ -125,7 +127,7 @@ beforeAll(async () => {
       VALUES (${IDS.tenant1}::uuid, ${IDS.orgAcme}::uuid, 'Rendered')
       RETURNING id
     `;
-    await tx`
+    const [pdf] = await tx<{ id: string }[]>`
       INSERT INTO attachment (
         tenant_id, organization_id, is_document, folder_id, filename,
         content_type, byte_size, storage_key, content_sha256, uploaded_by
@@ -135,7 +137,9 @@ beforeAll(async () => {
         'rendered.pdf', 'application/pdf', 64, 'pages/test/a',
         decode(repeat('ab', 32), 'hex'), ${IDS.admin1}::uuid
       )
+      RETURNING id
     `;
+    pdfId = pdf!.id;
 
     /*
      * A flexible asset type, because fixtures.sql ships none and the flexible
@@ -396,6 +400,19 @@ const PAGES: { name: string; load: () => Promise<unknown> }[] = [
     load: async () =>
       (await import('../../src/app/(app)/diagrams/[diagramId]/page')).default({
         params: p({ diagramId }),
+      }),
+  },
+  {
+    /*
+     * The PDF viewer page: its SELECT joins attachment, organization,
+     * asset_node and document_page by name and calls document_folder_path,
+     * org_in_scope and internal_visible. Only the metadata is read here; the
+     * bytes are fetched by the browser from the download route.
+     */
+    name: 'the PDF viewer page',
+    load: async () =>
+      (await import('../../src/app/(app)/documents/files/[attachmentId]/page')).default({
+        params: p({ attachmentId: pdfId }),
       }),
   },
   {
