@@ -8,6 +8,7 @@
 import { bigint, boolean, integer, jsonb, pgTable, smallint, text, uuid } from 'drizzle-orm/pg-core';
 import { tstz } from './_types';
 import { appUser } from './identity';
+import { tenant } from './tenancy';
 
 export const backupSetting = pgTable('backup_setting', {
   id: smallint('id').primaryKey().default(1),
@@ -102,4 +103,24 @@ export const helmUpdateSource = pgTable('helm_update_source', {
   state: text('state').notNull().default('pending'),
   checkedAt: tstz('checked_at'),
   error: text('error'),
+});
+
+// 1510: free disk space on the server, one row per measuring service
+// (helm.record_host_disk).
+export const helmHostDisk = pgTable('helm_host_disk', {
+  source: text('source').primaryKey(),
+  measuredAt: tstz('measured_at').notNull().defaultNow(),
+  disks: jsonb('disks').notNull(),
+  databaseBytes: bigint('database_bytes', { mode: 'number' }),
+});
+
+// 1510: below how much free space the server counts as low, per tenant.
+export const hostDiskSetting = pgTable('host_disk_setting', {
+  tenantId: uuid('tenant_id').primaryKey().references(() => tenant.id, { onDelete: 'cascade' }),
+  warnPercent: integer('warn_percent').notNull().default(10),
+  warnGb: integer('warn_gb').notNull().default(5),
+  notify: boolean('notify').notNull().default(true),
+  alertedAt: tstz('alerted_at'),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+  updatedBy: uuid('updated_by').references(() => appUser.id, { onDelete: 'set null' }),
 });

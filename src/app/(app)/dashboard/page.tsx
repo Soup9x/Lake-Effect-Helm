@@ -31,6 +31,8 @@ import { DeviceLifecycleWidget } from '@/components/widgets/device-lifecycle';
 import { loadLifecycleDevices, summarise } from '@/lib/lifecycle/queries';
 import { NetworkMapWidget } from '@/components/widgets/network-map';
 import { getNetworkMap } from '@/lib/workspace/network-map-data';
+import { HostDiskWidget } from '@/components/widgets/host-disk';
+import { readHostDisk } from '@/lib/system/disk';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -233,6 +235,7 @@ export default async function DashboardPage() {
       : null;
     const canConfigureRmm = session.permissions.includes('integration:rmm:manage');
     const networkMap = wants('network_map') ? await getNetworkMap(tx) : null;
+    const hostDisk = wants('host_disk') ? await readHostDisk(tx) : null;
 
     // Not conditional on a widget: the strip is fixed, so this runs on every
     // load. Two counts out of one index scan over this actor's own steps.
@@ -242,7 +245,7 @@ export default async function DashboardPage() {
       layout, counts: countRow, favorites, recent, upcoming, activity, health,
       usage: usage[0], quickClients, mappings, tasks,
       integrations, devices, domains, warranties, unread, inbox, myTasks,
-      teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
+      teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap, hostDisk,
     };
   });
 
@@ -250,7 +253,7 @@ export default async function DashboardPage() {
     layout, counts, favorites, recent, upcoming, activity, health,
     usage, quickClients, mappings, tasks,
     integrations, devices, domains, warranties, unread, inbox, myTasks,
-    teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
+    teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap, hostDisk,
   } = data;
   const expired = Number(counts?.expired ?? 0);
   const openTasks = tasks.open;
@@ -336,6 +339,8 @@ export default async function DashboardPage() {
           : null;
       case 'network_map':
         return networkMap ? <NetworkMapWidget data={networkMap} /> : null;
+      case 'host_disk':
+        return <HostDiskWidget view={hostDisk} />;
     }
   }
 

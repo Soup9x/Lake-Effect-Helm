@@ -67,6 +67,8 @@ export function severityOf(event: NotificationEvent): Severity {
       return 'notice';
     case 'task.overdue':
       return 'warning';
+    case 'system.disk_low':
+      return Number(event.payload.free_percent ?? 100) < 3 ? 'critical' : 'warning';
     default:
       return 'info';
   }
@@ -110,6 +112,7 @@ const FIELD_ORDER = [
   'cause', 'record_count', 'secret_count', 'byte_size', 'download_number',
   'days_remaining', 'expires_at', 'provider', 'error',
   'run', 'procedure', 'step', 'assignee', 'due_at',
+  'disk', 'free', 'total', 'free_percent', 'threshold',
 ];
 
 function labelise(key: string): string {
@@ -284,6 +287,8 @@ function titleFor(event: string): string {
       return 'Checklist work assigned';
     case 'task.overdue':
       return 'Checklist step overdue';
+    case 'system.disk_low':
+      return 'Server low on disk space';
     default:
       return 'Helm';
   }

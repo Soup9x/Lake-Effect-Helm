@@ -1,7 +1,8 @@
 import Link from 'next/link';
 import type { ComponentType } from 'react';
 import {
-  Activity, ArrowUpCircle, Bot, Boxes, Building, Cloud, HardDriveDownload, Mail, Puzzle, ShieldCheck, Smartphone, Users,
+  Activity, ArrowUpCircle, Bot, Boxes, Building, Cloud, HardDrive, HardDriveDownload, Mail, Puzzle, ShieldCheck, Smartphone,
+  Users,
 } from 'lucide-react';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
@@ -11,6 +12,9 @@ import { Card, CardContent } from '@/components/ui/card';
 import { Badge, type BadgeTone } from '@/components/ui/badge';
 import { ADMIN_SECTIONS, type AdminSection } from '@/lib/settings/sections';
 import { peekUpdateStatus } from '@/lib/updates/check';
+import {
+  combineSources, diskState, formatBytes, readHostDisk,
+} from '@/lib/system/disk';
 
 /**
  * Administration — every setting that governs the whole MSP, in sections.
@@ -38,6 +42,7 @@ const ICONS: Record<AdminSection['icon'], ComponentType<{ className?: string; 'a
   extensions: Puzzle,
   mobile: Smartphone,
   updates: ArrowUpCircle,
+  disk: HardDrive,
 };
 
 export default async function AdministrationPage() {
@@ -57,7 +62,7 @@ export default async function AdministrationPage() {
           WHERE status = 'active' AND (expires_at IS NULL OR expires_at > now())) AS people,
         (SELECT count(*)::int FROM flexible_asset_type) AS types
     `;
-    return row;
+    return { ...row, disk: await readHostDisk(tx) };
   });
 
   const badge: Partial<Record<string, { text: string; tone: BadgeTone }>> = {
@@ -70,6 +75,20 @@ export default async function AdministrationPage() {
     '/people': { text: `${status?.people ?? 0} active`, tone: 'neutral' },
     '/settings/asset-types': { text: `${status?.types ?? 0} defined`, tone: 'neutral' },
   };
+  // 1510: the fullest disk, in a word.
+  if (status?.disk) {
+    const disks = combineSources(status.disk.sources);
+    const limits = status.disk.setting;
+    const tightest = [...disks].sort((a, b) => a.freeBytes / a.totalBytes - b.freeBytes / b.totalBytes)[0];
+    if (!tightest) badge['/settings/disk'] = { text: 'Not measured yet', tone: 'neutral' };
+    else {
+      const state = diskState(tightest, limits);
+      badge['/settings/disk'] = {
+        text: `${formatBytes(tightest.freeBytes)} free`,
+        tone: state === 'critical' ? 'danger' : state === 'low' ? 'warning' : 'ok',
+      };
+    }
+  }
   // Only what is already known: this page should not wait on GitHub. The
   // banner across the top asks, so the answer is usually here by now.
   const update = peekUpdateStatus();

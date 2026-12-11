@@ -26,6 +26,8 @@
  *                                                       12  proxmox.sync
  *                                                       13  action1.sync
  *                                                       14  sentinelone.sync
+ *                                                       15  devices.checkin_notices
+ *                                                       16  host.disk
  *
  * 03 belonged to integration.sync, the generic RMM/PSA adapter, removed because
  * nothing could configure a connection for it. Do not reuse it: an old worker
@@ -47,6 +49,7 @@ import { proxmoxSyncJob } from './proxmox-sync';
 import { action1SyncJob } from './action1-sync';
 import { sentinelOneSyncJob } from './sentinelone-sync';
 import { deviceCheckinNoticesJob } from './device-checkins';
+import { hostDiskJob } from './host-disk';
 import type { Job } from './runtime';
 
 export function allJobs(): Job[] {
@@ -99,5 +102,8 @@ export function allJobs(): Job[] {
     // SentinelOne agent sync (1340). Idle until a connection is saved.
     sentinelOneSyncJob(),
     deviceCheckinNoticesJob(),
+    // Free disk space on the server (1510): measured every five minutes,
+    // a notice once a day while it is low.
+    hostDiskJob(),
   ];
 }
