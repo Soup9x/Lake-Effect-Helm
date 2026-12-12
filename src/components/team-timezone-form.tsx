@@ -47,8 +47,8 @@ export function TeamTimezoneForm({
   }
 
   return (
-    <form onSubmit={submit} className="flex max-w-xl flex-wrap items-end gap-3">
-      <div className="min-w-64 flex-1 space-y-1.5">
+    <form onSubmit={submit} className="max-w-xl space-y-2">
+      <div className="space-y-1.5">
         <Label htmlFor="team-timezone">Team time zone</Label>
         <Select
           id="team-timezone"
@@ -69,17 +69,19 @@ export function TeamTimezoneForm({
           own under Personal &rarr; Profile.
         </FieldHint>
       </div>
-      <Button type="submit" size="sm" disabled={busy || zone === current}>
-        {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
-        Save
-      </Button>
-      {done && (
-        <span className="flex items-center gap-1 text-sm text-ok" role="status">
-          <CheckCircle2 className="size-4" aria-hidden /> Saved
-        </span>
-      )}
+      <div className="flex items-center gap-3">
+        <Button type="submit" size="sm" disabled={busy || zone === current}>
+          {busy ? <Loader2 className="size-4 animate-spin" aria-hidden /> : null}
+          Save
+        </Button>
+        {done && (
+          <span className="flex items-center gap-1 text-sm text-ok" role="status">
+            <CheckCircle2 className="size-4" aria-hidden /> Saved
+          </span>
+        )}
+      </div>
       {error && (
-        <p className="w-full text-sm text-danger" role="alert">
+        <p className="text-sm text-danger" role="alert">
           {error}
         </p>
       )}
