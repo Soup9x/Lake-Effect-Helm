@@ -15,13 +15,19 @@
  *   prefers its own cron or a Kubernetes CronJob. Same code, same locking.
  */
 import { hostname } from 'node:os';
-import { closeAllPools, dedicatedClient } from '../lib/db/client';
+import { closeAllPools, dedicatedClient, servePoolAs } from '../lib/db/client';
 import { describeKeyCustody } from '../lib/services';
 import { allJobs } from './jobs';
 import { WorkerRuntime, createLogger, type LogLevel, type RuntimeSnapshot } from './runtime';
 
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
+
+  // Every context this process opens is for a job, with no sign-in behind it.
+  // The database opens those for the worker and refuses them to the request
+  // role (1590), so shared code that asks for the default role gets the
+  // worker's connections here.
+  servePoolAs('app', 'worker');
   const log = createLogger('helm-worker', (process.env.HELM_LOG_LEVEL as LogLevel) ?? 'info');
 
   // Resolve key custody at start-up rather than on the first secret the sync

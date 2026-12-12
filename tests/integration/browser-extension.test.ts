@@ -40,6 +40,7 @@ import { confirmEnrolment, removeTotp, startEnrolment } from '../../src/lib/auth
 import { base32Decode, generateTotp } from '../../src/lib/crypto/totp';
 import { resetServices, setKekProvider } from '../../src/lib/services';
 import { withTenant } from '../../src/lib/db/client';
+import { runWithCredential } from '../../src/lib/db/credential';
 import { canonicalRequest } from '../../src/lib/extension/signature';
 import type { ExtensionEntry, ExtensionLookup, ExtensionPairing } from '../../src/lib/extension/types';
 import {
@@ -574,14 +575,15 @@ describe('the personal vault', () => {
   it('is not writable by an extension token even below the routes', async () => {
     const [row] = await su((sql) => sql<{ id: string }[]>`
       SELECT t.id FROM api_token t WHERE t.token_prefix = ${token.split('.')[0]!}`);
-    const deleted = await withTenant(
+    // Opened with the token itself, as a request carrying it would be (1590).
+    const deleted = await runWithCredential(() => token, () => withTenant(
       { tenantId: IDS.tenant1, actorId: IDS.tech1, apiTokenId: row!.id },
       async (tx) => {
         const visible = await tx`SELECT id FROM personal_credential`;
         const gone = await tx`DELETE FROM personal_credential WHERE id = ${personalId}::uuid RETURNING id`;
         return { visible: visible.length, gone: gone.length };
       },
-    );
+    ));
     expect(deleted).toEqual({ visible: 1, gone: 0 });
   });
 
@@ -596,10 +598,10 @@ describe('the personal vault', () => {
     })));
     expect(listed.status).toBe(403);
 
-    const rows = await withTenant(
+    const rows = await runWithCredential(() => issued.token, () => withTenant(
       { tenantId: IDS.tenant1, actorId: IDS.tech1, apiTokenId: issued.id },
       (tx) => tx`SELECT id FROM personal_credential`,
-    );
+    ));
     expect(rows.length).toBe(0);
   });
 });
@@ -1028,14 +1030,15 @@ describe('saving and updating logins (1200)', () => {
     const [row] = await su((sql) => sql<{ id: string }[]>`
       SELECT t.id FROM api_token t WHERE t.token_prefix = ${token.split('.')[0]!}`);
     const actor = { tenantId: IDS.tenant1, actorId: IDS.tech1, apiTokenId: row!.id };
-    await expect(withTenant(actor, (tx) => tx`
+    const asExtension = <T>(fn: () => Promise<T>) => runWithCredential(() => token, fn);
+    await expect(asExtension(() => withTenant(actor, (tx) => tx`
       INSERT INTO secret (tenant_id, organization_id, kind, sensitivity, label, requires_step_up, requires_reason)
       VALUES (${IDS.tenant1}::uuid, ${IDS.orgAcme}::uuid, 'password', 'critical', 'Sneaky', true, true)
-    `)).rejects.toThrow(/standard passwords only/);
-    await expect(withTenant(actor, (tx) => tx`
+    `))).rejects.toThrow(/standard passwords only/);
+    await expect(asExtension(() => withTenant(actor, (tx) => tx`
       UPDATE secret SET sensitivity = 'standard', requires_step_up = false, requires_reason = false
       WHERE id = ${elevated.secretId}::uuid
-    `)).rejects.toThrow(/cannot change how a credential is protected/);
+    `))).rejects.toThrow(/cannot change how a credential is protected/);
   });
 
   it('reaches no route but its own, whatever its scopes allow', async () => {

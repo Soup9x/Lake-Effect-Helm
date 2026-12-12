@@ -47,8 +47,8 @@ SELECT helm_test.check_raises('writing without context is refused outright',
 \echo '== 2. Session context must be opened inside an explicit transaction =='
 -- Called at psql top level, so this statement IS the whole transaction:
 -- SET LOCAL would evaporate and, behind a transaction-pooling proxy, could leak.
-SELECT helm_test.check_raises('set_session_context outside a transaction is refused',
-  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_admin1));
+SELECT helm_test.check_raises_like('set_session_context outside a transaction is refused',
+  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_admin1), 'explicit transaction');
 
 \echo ''
 \echo '== 3. Tenant isolation =='
@@ -545,16 +545,18 @@ SELECT helm_test.ctx(:t1, :u_admin1);
 UPDATE membership SET status = 'suspended' WHERE user_id = :u_tech1 AND tenant_id = :t1;
 SELECT helm_test.check('the suspension was written',
   (SELECT status FROM membership WHERE user_id = :u_tech1) = 'suspended');
-SELECT helm_test.check_raises('a suspended membership cannot open a session',
-  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_tech1));
+-- Signed in (helm_test.ctx), so the refusal is the membership's, not the
+-- missing sign-in's (1590).
+SELECT helm_test.check_raises_like('a suspended membership cannot open a session',
+  format('SELECT helm_test.ctx(%L, %L)', :t1, :u_tech1), 'no active membership');
 ROLLBACK;
 
 BEGIN;
 SELECT helm_test.ctx(:t1, :u_admin1);
 UPDATE membership SET expires_at = now() - interval '1 day'
   WHERE user_id = :u_tech1 AND tenant_id = :t1;
-SELECT helm_test.check_raises('an expired membership cannot open a session',
-  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_tech1));
+SELECT helm_test.check_raises_like('an expired membership cannot open a session',
+  format('SELECT helm_test.ctx(%L, %L)', :t1, :u_tech1), 'no active membership');
 ROLLBACK;
 
 BEGIN;
@@ -562,13 +564,13 @@ SELECT helm_test.ctx(:t1, :u_admin1);
 -- Through the fixture helper: since 1540 helm_app may not write disabled_at
 -- itself (section 54).
 SELECT helm_test.disable_user(:u_tech1);
-SELECT helm_test.check_raises('a disabled user cannot open a session in any tenant',
-  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_tech1));
+SELECT helm_test.check_raises_like('a disabled user cannot open a session in any tenant',
+  format('SELECT helm_test.ctx(%L, %L)', :t1, :u_tech1), 'no active membership');
 ROLLBACK;
 
 BEGIN;
-SELECT helm_test.check_raises('a user with no membership in a tenant cannot enter it',
-  format('SELECT helm.set_session_context(%L, %L)', :t2, :u_tech1));
+SELECT helm_test.check_raises_like('a user with no membership in a tenant cannot enter it',
+  format('SELECT helm_test.ctx(%L, %L)', :t2, :u_tech1), 'no active membership');
 ROLLBACK;
 
 \echo ''
@@ -909,7 +911,7 @@ SELECT helm_test.check('and every unique index on the recent list leads with the
 -- out is the policy: it runs as a service account, and there is no app_user
 -- row whose id it carries.
 BEGIN;
-SELECT helm.set_session_context(:t1, :sa1, 'service_account');
+SELECT helm_test.ctx_service(:t1, :sa1);
 SELECT helm_test.check('a non-person actor sees no personal state at all',
   (SELECT count(*) FROM user_favorite) = 0
   AND (SELECT count(*) FROM user_recent_view) = 0
@@ -4305,6 +4307,85 @@ SELECT helm_test.check('every policy reads the session context once per query',
     SELECT 1 FROM pg_policy
     WHERE coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
           ~ '(?<!SELECT )helm\.(current_tenant_id|require_tenant_id|current_actor_id|current_actor_type|current_role_key|current_role_rank|is_tenant_wide|step_up_verified|current_api_token_type|current_org_ids)\(\)|helm\.(org_in_scope|internal_visible|node_visible)\(|current_setting\(''helm\.'));
+
+\echo ''
+\echo '== 56. A session context needs the request''s own sign-in (1590, deep review D3) =='
+-- 1570 sealed the context; this is the other half. The request role used to
+-- name any actor it liked and set_session_context() believed it, so injected
+-- SQL could open a real context for another tenant's admin.
+BEGIN;
+SELECT helm_test.check_raises_like('the request role cannot open a context with no sign-in',
+  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_admin1), 'own sign-in');
+SELECT helm_test.check_raises_like('...nor with a made-up one',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t1, :u_admin1,
+         'a-token-that-is-at-least-32-characters-long'), 'own sign-in');
+SELECT helm_test.check_raises_like('...nor with an expired session',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t1, :u_tech1,
+         helm_test.sign_in(:u_tech1, interval '-1 minute')), 'own sign-in');
+ROLLBACK;
+
+-- The review's scenario. Injected SQL holds, at best, its own request's
+-- credential: here the rival tenant's admin, who names Northwind's admin.
+BEGIN;
+SELECT helm_test.sign_in(:u_admin2) AS rival_session \gset
+SELECT helm_test.check_raises_like('somebody else''s session does not open their context',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t1, :u_admin1, :'rival_session'),
+  'own sign-in');
+SELECT helm_test.check('with their own session, the request opens its own context',
+  (helm.set_session_context(:t2, :u_admin2, p_proof => :'rival_session') ->> 'actor_id') = :u_admin2);
+SELECT helm_test.check_raises_like('...and cannot then swap it for Northwind''s admin',
+  format('SELECT helm.set_session_context(%L, %L)', :t1, :u_admin1), 'own sign-in');
+SELECT helm_test.check('...so the context is still the one it opened',
+  helm.current_actor_id() = :u_admin2 AND helm.current_tenant_id() = :t2);
+ROLLBACK;
+
+-- API tokens prove themselves, and carry their scopes with them.
+BEGIN;
+SELECT helm_test.issue_token(:t1, :u_tech1, 'user', '{organization:read}') AS tech_token \gset
+CREATE TEMP TABLE c56 AS
+  SELECT helm.set_session_context(:t1, :u_tech1, p_proof => :'tech_token') AS c;
+SELECT helm_test.check('a person''s API token opens their context, narrowed to its scopes',
+  (SELECT (c ->> 'actor_id') = :u_tech1
+          AND (c -> 'permissions') ? 'organization:read'
+          AND NOT (c -> 'permissions') ? 'secret:read' FROM c56));
+SELECT helm_test.check('...and the context knows a token was used, though the caller did not say',
+  helm.current_api_token_id() IS NOT NULL AND NOT helm.step_up_verified());
+SELECT helm_test.check_raises_like('a token opens only its own person''s context',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t1, :u_admin1, :'tech_token'),
+  'own sign-in');
+SELECT helm_test.check_raises_like('...only in its own tenant',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t2, :u_tech1, :'tech_token'),
+  'own sign-in');
+SELECT helm_test.check_raises_like('...and not under another token''s id',
+  format('SELECT helm.set_session_context(%L, %L, p_api_token_id => %L, p_proof => %L)',
+         :t1, :u_tech1, gen_random_uuid(), :'tech_token'), 'own sign-in');
+SELECT helm_test.check_raises_like('an expired token proves nothing',
+  format('SELECT helm.set_session_context(%L, %L, p_proof => %L)', :t1, :u_tech1,
+         helm_test.issue_token(:t1, :u_tech1, 'user', '{*}', now() - interval '1 minute')),
+  'own sign-in');
+SELECT helm_test.check_raises_like('a session cannot claim to be a token',
+  format('SELECT helm.set_session_context(%L, %L, p_api_token_id => %L, p_proof => %L)',
+         :t1, :u_tech1, helm.current_api_token_id(), helm_test.sign_in(:u_tech1)), 'own sign-in');
+ROLLBACK;
+
+BEGIN;
+SELECT helm_test.check_raises_like('a service account cannot be named without its token',
+  format('SELECT helm.set_session_context(%L, %L, %L)', :t1, :sa1, 'service_account'), 'own sign-in');
+SELECT helm_test.ctx_service(:t1, :sa1);
+SELECT helm_test.check('...and with one, it opens', helm.current_actor_id() = :sa1);
+ROLLBACK;
+
+-- The roles that are not asked (worker, key administration, auditor) are
+-- decided by the role a connection logged in as, which SET ROLE cannot
+-- change, and the request role is none of them.
+SELECT helm_test.check('the request role belongs to none of the roles trusted without a sign-in',
+  NOT pg_has_role('helm_app', 'helm_worker', 'MEMBER')
+  AND NOT pg_has_role('helm_app', 'helm_key_admin', 'MEMBER')
+  AND NOT pg_has_role('helm_app', 'helm_auditor', 'MEMBER'));
+BEGIN;
+SELECT helm_test.check_raises('...and cannot become the worker',
+  $$SET LOCAL ROLE helm_worker$$);
+ROLLBACK;
 
 \echo '== All security assertions passed =='
 

@@ -31,6 +31,7 @@ import {
   disconnectPools,
   IDS,
   resetDatabase,
+  signInAs,
   superuserSql,
   type Harness,
 } from './harness';
@@ -406,6 +407,9 @@ describe('one-shot actions spend a confirmation once', () => {
 
   it('opens the full site from Field view with a confirmation instead of a password', async () => {
     const { ticket } = await confirm();
+    // The phone's own session, not a made-up cookie: the database opens a
+    // context only for the person the request's cookie belongs to (1590).
+    const session = await signInAs(IDS.tenant1, IDS.admin1);
     const response = await upgradeRoute(
       new NextRequest(
         new Request('http://helm.test/api/auth/field/upgrade', {
@@ -413,7 +417,7 @@ describe('one-shot actions spend a confirmation once', () => {
           headers: {
             'content-type': 'application/json',
             origin: 'http://helm.test',
-            cookie: 'authjs.session-token=not-a-real-session',
+            cookie: `authjs.session-token=${session}`,
           },
           body: JSON.stringify({ ssoTicket: ticket }),
         }),
