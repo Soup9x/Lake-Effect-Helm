@@ -1,7 +1,7 @@
 import Link from 'next/link';
 import type { ReactNode } from 'react';
 import {
-  Activity, CalendarClock, FileDown, Grid3x3, HardDrive, KeyRound, Layers, Search, Server, Wand2,
+  Activity, CalendarClock, FileDown, Grid3x3, HardDrive, KeyRound, Layers, Search, Wand2,
 } from 'lucide-react';
 import { withTenant } from '@/lib/db/client';
 import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
@@ -87,20 +87,6 @@ export default async function GlobalPage() {
           />
 
           <Tile
-            href="/global/assets"
-            icon={Layers}
-            title="Assets"
-            detail="Every client’s documented assets, filtered by client, location, type and status."
-          />
-
-          <Tile
-            href="/global/configurations"
-            icon={Server}
-            title="Configurations"
-            detail="Every client’s servers, network gear and endpoints, filtered the same way."
-          />
-
-          <Tile
             href="/global/lifecycle"
             icon={HardDrive}
             title="Device lifecycle"
@@ -112,6 +98,13 @@ export default async function GlobalPage() {
             icon={Activity}
             title="Device check-ins"
             detail="Agents that stopped checking in, likely duplicate devices, and devices whose public IP says they moved."
+          />
+
+          <Tile
+            href="/global/assets"
+            icon={Layers}
+            title="Assets"
+            detail="Every client’s documented assets and devices, filtered by client, location, type, status and tag."
           />
 
           <Tile
@@ -159,7 +152,6 @@ export default async function GlobalPage() {
             tone={counts.exports > 0 ? 'brand' : 'neutral'}
             note={counts.exports > 0 ? 'live now' : undefined}
           />
-
         </div>
 
       </PageBody>

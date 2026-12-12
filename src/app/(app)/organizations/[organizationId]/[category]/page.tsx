@@ -103,10 +103,10 @@ export default async function CategoryPage({
         id: string; name: string; status: string; updated_at: Date; updated_by_name: string | null;
         is_internal_only: boolean; device_type: string; operating_system: string | null;
         os_version: string | null; primary_ip: string | null; serial_number: string | null;
-        warranty_expires_at: Date | null; site_name: string | null; archived: boolean;
+        warranty_expires_at: Date | null; site_name: string | null; archived: boolean; tags: string[];
       }[]>`
         SELECT n.id, n.name, n.status::text, n.updated_at, u.name AS updated_by_name, n.is_internal_only,
-               n.archived_at IS NOT NULL AS archived,
+               n.archived_at IS NOT NULL AS archived, n.tags,
                d.device_type::text, d.operating_system, d.os_version, host(d.primary_ip) AS primary_ip,
                d.serial_number, d.warranty_expires_at, s.name AS site_name
         FROM asset_node n
@@ -148,6 +148,7 @@ export default async function CategoryPage({
           nodeType: 'device',
           archived: r.archived,
           permissions: { internalOnly: r.is_internal_only },
+          tags: r.tags,
           cells: {
             primaryIp: r.primary_ip,
             serial: r.serial_number,
@@ -179,8 +180,9 @@ export default async function CategoryPage({
         min_role_rank: number | null; archived: boolean;
         registered_at: string | null; expires_at: string | null; synced_type: string | null;
         seats_used: number | null; seats_purchased: number | null; licence_expires_at: string | null;
+        tags: string[];
       }[]>`
-        SELECT n.id, n.name, n.status::text, n.archived_at IS NOT NULL AS archived,
+        SELECT n.id, n.name, n.status::text, n.archived_at IS NOT NULL AS archived, n.tags,
                n.updated_at, u.name AS updated_by_name,
                c.username, c.url,
                c.totp_secret_id IS NOT NULL AS has_totp,
@@ -262,6 +264,7 @@ export default async function CategoryPage({
           removeKind: 'node',
           nodeType: category.source,
           archived: r.archived,
+          tags: r.tags,
           cells: category.source === 'license'
             ? {
                 seatsUsed: r.seats_used == null ? null : String(r.seats_used),
@@ -322,8 +325,8 @@ export default async function CategoryPage({
           extra: r.phone,
           flagged: r.is_primary,
           updatedAt: r.updated_at.toISOString(),
-          // Free-text tags (1050), a column of their own and matched by the filter.
-          cells: { tags: r.tags.join(', ') || null },
+          // Free-text tags (1050): the grid's Tags column, matched by the filter.
+          tags: r.tags,
           // No visibility flag on `contact`, so no permissions action.
           removeKind: 'contact',
           editContact: { organizationId },
@@ -361,8 +364,8 @@ export default async function CategoryPage({
           updatedAt: r.updated_at.toISOString(),
           removeKind: 'site',
           archived: r.archived,
-          // Free-text tags (1170), a column of their own and matched by the filter.
-          cells: { tags: r.tags.join(', ') || null },
+          // Free-text tags (1170): the grid's Tags column, matched by the filter.
+          tags: r.tags,
           // The name opens the location's page; Edit opens the location dialog.
           href: `/locations/${r.id}`,
           editSite: { organizationId, values: siteValuesFrom(r) },
@@ -510,7 +513,7 @@ export default async function CategoryPage({
           updatedBy: p.updated_by_name,
           removeKind: 'page',
           archived: p.archived,
-          cells: { tags: p.tags.join(', ') || null },
+          tags: p.tags,
         })),
         ...docs.map<CategoryRecord>((d) => ({
           id: d.id,
@@ -525,7 +528,7 @@ export default async function CategoryPage({
           updatedBy: d.uploaded_by_name,
           removeKind: 'document',
           archived: d.archived,
-          cells: { tags: d.tags.join(', ') || null },
+          tags: d.tags,
           permissions: { internalOnly: d.is_internal_only },
         })),
       ],
@@ -753,9 +756,7 @@ export default async function CategoryPage({
                 ]
               : category.source === 'license'
                 ? [...LICENCE_SEAT_COLUMNS, { key: 'expires', header: 'Expires', secondary: true }]
-              : category.source === 'contact' || category.source === 'site' || category.source === 'attachment'
-                ? [{ key: 'tags', header: 'Tags' }]
-                : []
+              : []
         }
         documents={
           category.source === 'attachment' && 'folderTree' in data

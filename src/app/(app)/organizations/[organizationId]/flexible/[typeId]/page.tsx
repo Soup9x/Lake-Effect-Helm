@@ -72,10 +72,10 @@ export default async function FlexibleAssetPage({
 
     const rows = await tx<{
       id: string; name: string; status: string; needs_migration: boolean;
-      updated_at: Date; updated_by_name: string | null; is_internal_only: boolean;
+      updated_at: Date; updated_by_name: string | null; is_internal_only: boolean; tags: string[];
     }[]>`
       SELECT n.id, n.name, n.status::text, r.needs_migration,
-             n.updated_at, u.name AS updated_by_name, n.is_internal_only
+             n.updated_at, u.name AS updated_by_name, n.is_internal_only, n.tags
       FROM flexible_asset_record r
       JOIN asset_node n ON n.id = r.id
       LEFT JOIN app_user u ON u.id = n.updated_by
@@ -109,6 +109,7 @@ export default async function FlexibleAssetPage({
         removeKind: 'node',
         nodeType: 'flexible_asset',
         permissions: { internalOnly: r.is_internal_only },
+        tags: r.tags,
       })),
     };
   });
