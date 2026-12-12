@@ -32,6 +32,33 @@ import { isAllowedDocumentHref } from '@/lib/documents/link-href';
 
 export type { JSONContent };
 
+
+/**
+ * One toolbar button. At module level, so React keeps the same component
+ * between renders: defined inside the editor, every keystroke made it a new
+ * type and remounted the whole toolbar.
+ */
+function Tool({
+  label, icon: Icon, active, onClick, disabled,
+}: { label: string; icon: typeof Bold; active?: boolean; onClick: () => void; disabled?: boolean }) {
+  return (
+    <button
+      type="button"
+      title={label}
+      aria-label={label}
+      aria-pressed={active}
+      disabled={disabled}
+      onClick={onClick}
+      className={cn(
+        'rounded p-1.5 text-ink-muted hover:bg-surface-sunken hover:text-ink disabled:opacity-40',
+        active && 'bg-surface-sunken text-ink',
+      )}
+    >
+      <Icon className="size-4" aria-hidden />
+    </button>
+  );
+}
+
 export function DocumentEditor({
   content,
   editable,
@@ -71,25 +98,6 @@ export function DocumentEditor({
   }, [editor, editable]);
 
   if (!editor) return <div className="min-h-48 text-sm text-ink-faint">Loading editor…</div>;
-
-  const Tool = ({
-    label, icon: Icon, active, onClick, disabled,
-  }: { label: string; icon: typeof Bold; active?: boolean; onClick: () => void; disabled?: boolean }) => (
-    <button
-      type="button"
-      title={label}
-      aria-label={label}
-      aria-pressed={active}
-      disabled={disabled}
-      onClick={onClick}
-      className={cn(
-        'rounded p-1.5 text-ink-muted hover:bg-surface-sunken hover:text-ink disabled:opacity-40',
-        active && 'bg-surface-sunken text-ink',
-      )}
-    >
-      <Icon className="size-4" aria-hidden />
-    </button>
-  );
 
   async function setLink() {
     const previous = editor!.getAttributes('link').href as string | undefined;
