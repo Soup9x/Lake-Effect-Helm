@@ -64,6 +64,10 @@ import { FakeSmtp } from '../support/fake-smtp';
 import { NextRequest } from 'next/server';
 import { resetServices, setKekProvider } from '../../src/lib/services';
 import { POST as createCredential } from '../../src/app/api/secrets/route';
+import { WIDGET_KEYS } from '../../src/lib/workspace/widgets';
+import {
+  DASHBOARD_PARALLEL, DashboardWidget, limiter,
+} from '../../src/app/(app)/dashboard/widget-content';
 
 /**
  * next/headers reaches into a request scope that does not exist here.
@@ -930,6 +934,48 @@ describe('every page can cross the client boundary', () => {
       ).toEqual([]);
     });
   }
+});
+
+/*
+ * The dashboard's widgets fetch their own data inside Suspense boundaries
+ * (dashboard/widget-content.tsx), so loading the page above no longer runs
+ * their queries: React runs them while it streams. Each widget is loaded here
+ * on its own instead, every key, whatever the fixture user's layout holds, and
+ * its output is checked against the client boundary like a page's.
+ */
+describe('every dashboard widget runs its queries', () => {
+  const clients = clientComponentNames();
+
+  for (const widget of WIDGET_KEYS) {
+    it(`${widget} loads and hands client components only serialisable props`, async () => {
+      const rendered = await DashboardWidget({
+        widget,
+        ctx: {
+          actor: { ...ADMIN, actorType: 'user' },
+          roleKey: 'super_admin',
+          canConfigureRmm: true,
+          openTasks: 0,
+          run: limiter(DASHBOARD_PARALLEL),
+        },
+      });
+      expect(rendered).toBeTruthy();
+      expect(rendered).toHaveProperty('type');
+      expect(describeViolations(findBoundaryViolations(rendered, clients))).toBe('');
+    });
+  }
+
+  it('the limiter never has more than its share in flight', async () => {
+    const run = limiter(2);
+    let active = 0;
+    let peak = 0;
+    await Promise.all(Array.from({ length: 7 }, () => run(async () => {
+      active += 1;
+      peak = Math.max(peak, active);
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      active -= 1;
+    })));
+    expect(peak).toBe(2);
+  });
 });
 
 /**

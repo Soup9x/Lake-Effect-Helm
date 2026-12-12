@@ -237,15 +237,19 @@ export async function listDevicesNeedingAttention(
       WHERE ei.external_type IN ('ninja_device', 'action1_device', 'sentinelone_agent')
         AND jsonb_typeof(ei.profile) = 'object'
     ),
+    -- One pass over the flagged agents, one row per issue. This used to
+    -- collect each device's issues with a subquery over the whole of
+    -- "flagged" per device, which grows with the square of the agent count:
+    -- 0.75 s for 3,000 devices with two agents each, most of a dashboard load.
+    -- An agent with no issues unnests to no rows, so it adds no source either.
     per_node AS (
       SELECT f.node_id,
              array_agg(DISTINCT CASE f.external_type
                WHEN 'ninja_device' THEN 'NinjaOne'
                WHEN 'sentinelone_agent' THEN 'SentinelOne' ELSE 'Action1' END) AS sources,
-             (SELECT array_agg(DISTINCT i) FROM flagged f2, unnest(f2.issues) i
-               WHERE f2.node_id = f.node_id) AS issues
+             array_agg(DISTINCT i) AS issues
       FROM flagged f
-      WHERE cardinality(f.issues) > 0
+      CROSS JOIN LATERAL unnest(f.issues) i
       GROUP BY f.node_id
     )
     SELECT n.id AS node_id, n.name, o.id AS organization_id, o.name AS organization_name,
