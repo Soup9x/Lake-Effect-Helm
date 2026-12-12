@@ -231,4 +231,64 @@ RESET ROLE;
 ROLLBACK;
 
 \echo ''
+\echo '== Case 8: a later migration adds a function and forgets its grants (1540) =='
+-- Until 1540 the miss was in the dangerous direction: 0220's per-schema
+-- "revoke from PUBLIC" did nothing, so a new SECURITY DEFINER function was
+-- executable by every login unless its migration remembered, and seven had
+-- not. Now a new function is its owner's alone, so the miss goes the other
+-- way: a helper the schema calls that the request role cannot. Both are
+-- tested by doing what a migration does, as the role that runs migrations.
+BEGIN;
+CREATE FUNCTION helm.zz_forgotten_definer() RETURNS integer
+  LANGUAGE sql SECURITY DEFINER SET search_path = pg_catalog, pg_temp
+  AS 'SELECT 1';
+SELECT helm_test.check('a new SECURITY DEFINER function is not executable by PUBLIC',
+  NOT has_function_privilege('public', 'helm.zz_forgotten_definer()', 'EXECUTE'));
+SELECT helm_test.check('...nor by the request role, until a migration grants it',
+  NOT has_function_privilege('helm_app', 'helm.zz_forgotten_definer()', 'EXECUTE'));
+
+SELECT helm_test.check('the function-grant catalogue is clean to begin with',
+  NOT EXISTS (SELECT 1 FROM helm_test.function_grant_gaps()));
+
+-- A small helper behind a CHECK constraint, added without a grant. Before
+-- 1540 PUBLIC covered this by accident; now every save to the table would fail
+-- with "permission denied for function".
+CREATE FUNCTION helm.zz_forgotten_helper(p_value text) RETURNS boolean
+  LANGUAGE sql IMMUTABLE SET search_path = pg_catalog, pg_temp
+  AS $f$ SELECT p_value <> '' $f$;
+ALTER TABLE organization
+  ADD CONSTRAINT zz_forgotten_check CHECK (helm.zz_forgotten_helper(name));
+SELECT helm_test.check('a helper a constraint calls, with no grant, is reported',
+  EXISTS (SELECT 1 FROM helm_test.function_grant_gaps()
+          WHERE function_name = 'helm.zz_forgotten_helper(text)'
+            AND role_name = 'helm_app'
+            AND used_by LIKE '%constraint on organization%'));
+
+-- ...and it is a real failure, for that reason and no other. (A constraint is
+-- prepared on the first row it checks, so the update has to match rows.)
+SET ROLE helm_app;
+SELECT helm_test.ctx(:t1, :u_admin1);
+DO $probe$
+DECLARE
+  v_rows integer;
+BEGIN
+  UPDATE organization SET name = name
+  WHERE tenant_id = '11111111-1111-1111-1111-111111111111';
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  RAISE EXCEPTION 'tamper: helm_app saved % organisation row(s) past a helper it cannot execute', v_rows;
+EXCEPTION WHEN insufficient_privilege THEN
+  IF SQLERRM NOT LIKE '%zz_forgotten_helper%' THEN
+    RAISE;
+  END IF;
+  RAISE NOTICE '  ok  ...and helm_app cannot save the row (%)', SQLERRM;
+END
+$probe$;
+RESET ROLE;
+
+GRANT EXECUTE ON FUNCTION helm.zz_forgotten_helper(text) TO helm_app, helm_auditor;
+SELECT helm_test.check('granted the normal way, it disappears from the report',
+  NOT EXISTS (SELECT 1 FROM helm_test.function_grant_gaps()));
+ROLLBACK;
+
+\echo ''
 \echo '== Tamper detection verified =='
