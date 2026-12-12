@@ -91,13 +91,13 @@ caller supplies only an identity and request metadata. It cannot assert "I am a
 super admin" or "my scope is every organisation" — those come from the
 `membership` row.
 
-**The context is sealed (1550).** The resolved context is written to
+**The context is sealed (1570).** The resolved context is written to
 `helm.session_seal`, one row per connection, which no runtime role can read or
 write; only `set_session_context()` writes it and only `helm.sealed()` reads it.
 A row counts only for the transaction that wrote it (`pg_current_xact_id()`) on
 the server run that wrote it (`pg_postmaster_start_time()`), so the context ends
 at `COMMIT` or `ROLLBACK`, cannot reach the next request on a pooled connection,
-and a row restored from a backup matches nothing. Before 1550 the context was a
+and a row restored from a backup matches nothing. Before 1570 the context was a
 set of `helm.*` custom settings, which any statement could `SET`; those settings
 are no longer written or read.
 
@@ -785,7 +785,7 @@ The session context defends against **application logic errors** — a forgotten
 attacker who can execute arbitrary SQL as a runtime role, it holds in one way and
 not yet in another:
 
-* **The context cannot be overwritten (since 1550).** Until 1550 the context was
+* **The context cannot be overwritten (since 1570).** Until 1570 the context was
   a set of ordinary `helm.*` session settings, and a later `SET LOCAL` in the
   same transaction could replace any of them: tenant, actor, organisation scope,
   permissions, step-up. The deep review of 2026-12-11 (D3) reproduced it: two
@@ -817,7 +817,7 @@ Mitigations in force: parameterised queries everywhere (postgres.js tagged
 templates and Drizzle; the two `tx.unsafe()` calls take a column name from a
 fixed map), and no `BYPASSRLS`.
 
-Closing this needed both halves: seal the context (done in 1550) and bind
+Closing this needed both halves: seal the context (done in 1570) and bind
 `set_session_context()` to the sign-in, so it opens a context only for whoever
 actually authenticated. The binding is the next change; it matters most before
 Helm hosts more than one MSP.

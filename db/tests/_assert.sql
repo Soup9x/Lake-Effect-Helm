@@ -42,9 +42,9 @@ BEGIN
 END;
 $$;
 
--- Overwrites one field of this transaction's sealed session context (1550).
+-- Overwrites one field of this transaction's sealed session context (1570).
 -- SECURITY DEFINER and owned by the superuser that loads this file, so a test
--- can play a compromised request role: since 1550 helm_app cannot change its
+-- can play a compromised request role: since 1570 helm_app cannot change its
 -- context, and the guards behind the context (the membership triggers, for
 -- one) are still worth testing as the second wall. Never in a migration.
 CREATE OR REPLACE FUNCTION helm_test.forge_context(p_field text, p_value text)

@@ -157,7 +157,7 @@ export async function closeAllPools(): Promise<void> {
  * properties, each of which a hand-rolled version tends to lose:
  *
  *  1. The context is established INSIDE the transaction, which is the only
- *     place it lasts: the database seals it for this transaction (1550) and
+ *     place it lasts: the database seals it for this transaction (1570) and
  *     it ends at COMMIT. helm.set_session_context() refuses to run outside a
  *     transaction, which turns "forgot to open one" into an immediate error
  *     rather than a connection that silently sees nothing.

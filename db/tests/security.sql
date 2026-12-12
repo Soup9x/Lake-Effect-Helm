@@ -645,7 +645,7 @@ BEGIN;
 -- 0350 trigger a rank-80 technician could mint themselves a rank-100
 -- super_admin membership and be an administrator a moment later.
 --
--- Claiming a rank is what a compromised request role would try. Since 1550 it
+-- Claiming a rank is what a compromised request role would try. Since 1570 it
 -- cannot (the context is sealed, see 55), so helm_test.forge_context() plays
 -- one that could, and the trigger is tested as the second wall. The tenant
 -- context is set too, because the INSERT policy requires one before the
@@ -956,17 +956,19 @@ SELECT helm_test.check('health is one of exactly three values',
 SELECT helm_test.check('a green client has nothing to explain',
   NOT EXISTS (
     SELECT 1 FROM v_client_health
-    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0)));
+    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0
+                                OR threat_count > 0 OR quiet_device_count > 0)));
 -- The severity thresholds are helm.expiration_severity()'s, not a second copy.
 -- Asserted by agreement rather than by reading the view definition: if someone
 -- inlines their own CASE over days-remaining, these stop matching.
-SELECT helm_test.check('red means the expiration dashboard says expired or critical',
+-- 1550: an unresolved SentinelOne threat is the other way to be red.
+SELECT helm_test.check('red means expired/critical on the expiration dashboard, or a threat',
   NOT EXISTS (
     SELECT 1 FROM v_client_health h
-    WHERE (h.health = 'red') <> EXISTS (
+    WHERE (h.health = 'red') <> (h.threat_count > 0 OR EXISTS (
       SELECT 1 FROM v_expiration_dashboard e
       WHERE e.organization_id = h.organization_id
-        AND e.severity IN ('expired', 'critical'))));
+        AND e.severity IN ('expired', 'critical')))));
 SELECT helm_test.check('the hover text names at most three things',
   NOT EXISTS (SELECT 1 FROM v_client_health WHERE array_length(reasons, 1) > 3));
 ROLLBACK;
@@ -2383,7 +2385,7 @@ SELECT helm_test.ctx(:t1, :u_admin1);
 --     editing the tenant.
 --
 --     Claiming a permission list is what a compromised request role would try;
---     since 1550 only helm_test.forge_context() can, so that is how it is
+--     since 1570 only helm_test.forge_context() can, so that is how it is
 --     tested.
 --     The membership id is resolved BEFORE the permission list is narrowed.
 --     Narrowing it first also closes membership's own SELECT policy, so an
@@ -2696,7 +2698,7 @@ SELECT helm_test.check('...and none of them is organisation-scoped',
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname IN ('oidc_provider', 'radius_config', 'notification_cursor')
-      -- org_visible() is org_in_scope() as a policy writes it since 1550.
+      -- org_visible() is org_in_scope() as a policy writes it since 1570.
       AND pg_get_expr(coalesce(p.polqual, p.polwithcheck), p.polrelid) ~ 'org_in_scope|org_visible'));
 
 -- The write floor matches what the functions already demand. set_oidc_provider,
@@ -2709,7 +2711,7 @@ SELECT helm_test.check('configuring authentication is a rank-100 write in the po
    WHERE c.relname IN ('oidc_provider', 'radius_config')
      AND p.polcmd IN ('a', 'w', 'd')
      AND pg_get_expr(coalesce(p.polwithcheck, p.polqual), p.polrelid)
-         -- Read once per query since 1550: ( SELECT helm.current_role_rank() ...) >= 100
+         -- Read once per query since 1570: ( SELECT helm.current_role_rank() ...) >= 100
          ~ 'current_role_rank\(\)( AS current_role_rank\))? >= 100') = 6);
 
 SELECT helm_test.check('the fan-out cursor is worker state, at rank 80',
@@ -3598,7 +3600,7 @@ ROLLBACK;
 --     This runs as helm_app because the suite does, and that is the point: the
 --     policy being demonstrated is the same one, and the lesson is about the
 --     absence of a context rather than about which role is missing it.
---     The context is transaction-local (since 1550 it is a sealed row that
+--     The context is transaction-local (since 1570 it is a sealed row that
 --     counts only for the transaction that wrote it), so a transaction that
 --     simply never establishes one is in exactly the state the job was in.
 --     Nothing has to be unset.
@@ -4232,8 +4234,8 @@ SELECT helm_test.check('the UniFi webhook receiver (web tier) still records thre
     'helm.record_network_threat(uuid, uuid, uuid, text, text, text, timestamptz, uuid, bytea, bytea, bytea, bytea, text)',
     'EXECUTE'));
 
-\echo '== 55. The session context is sealed: a SET changes nothing (1550, deep review D3) =='
--- Before 1550 the resolved context was a set of custom settings, and any
+\echo '== 55. The session context is sealed: a SET changes nothing (1570, deep review D3) =='
+-- Before 1570 the resolved context was a set of custom settings, and any
 -- statement after set_session_context() could SET them: another tenant,
 -- every organisation, any permission, and an audit row naming someone else.
 BEGIN;

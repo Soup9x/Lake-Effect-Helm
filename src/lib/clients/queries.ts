@@ -81,7 +81,8 @@ export interface DocumentQueryRow {
 
 export interface HealthRow {
   health: string; expired_count: number; critical_count: number;
-  warning_count: number; reasons: string[] | null;
+  warning_count: number; threat_count: number; quiet_device_count: number;
+  reasons: string[] | null;
 }
 
 
@@ -160,7 +161,8 @@ export function listExpiries(tx: HelmTx, organizationId: string): Promise<Expiry
 
 export async function readClientHealth(tx: HelmTx, organizationId: string): Promise<HealthRow | undefined> {
   const [row] = await tx<HealthRow[]>`
-        SELECT health, expired_count, critical_count, warning_count, reasons
+        SELECT health, expired_count, critical_count, warning_count,
+               threat_count, quiet_device_count, reasons
         FROM v_client_health WHERE organization_id = ${organizationId}::uuid
       `;
   return row;
