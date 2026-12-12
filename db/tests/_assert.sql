@@ -149,6 +149,141 @@ BEGIN
 END;
 $$;
 
+-- =============================================================================
+-- The function-grant backstop: "a helper the schema calls that a role cannot".
+--
+-- WHY IT EXISTS. Since 1540 a function created by a migration is executable by
+-- its owner only until the migration grants it (before, PUBLIC could execute
+-- every new function, by accident). PostgreSQL checks EXECUTE as the QUERYING
+-- role on every function a policy, CHECK constraint, column default, index
+-- expression or view calls. So a helper that a migration adds, or drops and
+-- re-creates, without a grant turns into "permission denied for function" on
+-- the first page that reads the table, or the first save that writes it.
+--
+-- This finds those ahead of time, from pg_depend: every such use, joined to
+-- the runtime roles that can reach the table, minus what each role can
+-- execute. Trigger functions are not listed: a trigger needs no EXECUTE to
+-- fire.
+--
+-- helm_app (and helm_worker, its member) and helm_auditor are checked: they
+-- read and write through the policies all day. helm_auth and helm_key_admin
+-- hold a few table grants they never use directly (their paths go through
+-- SECURITY DEFINER functions), and a direct read would fail today; that is
+-- the narrower direction, so it is not reported.
+-- =============================================================================
+CREATE OR REPLACE FUNCTION helm_test.function_grant_gaps()
+  RETURNS TABLE (function_name text, role_name text, used_by text)
+  LANGUAGE sql STABLE
+AS $$
+  WITH runtime(role) AS (
+    VALUES ('helm_app'::name), ('helm_worker'), ('helm_auditor')
+  ),
+  uses AS (
+    SELECT d.refobjid AS fn, pol.polrelid AS rel, 'policy'::text AS kind, pol.polroles AS roles
+    FROM pg_depend d JOIN pg_policy pol ON pol.oid = d.objid
+    WHERE d.classid = 'pg_policy'::regclass AND d.refclassid = 'pg_proc'::regclass
+    UNION ALL
+    SELECT d.refobjid, con.conrelid, 'constraint', NULL
+    FROM pg_depend d JOIN pg_constraint con ON con.oid = d.objid
+    WHERE d.classid = 'pg_constraint'::regclass AND d.refclassid = 'pg_proc'::regclass
+      AND con.conrelid <> 0
+    UNION ALL
+    SELECT d.refobjid, ad.adrelid, 'default', NULL
+    FROM pg_depend d JOIN pg_attrdef ad ON ad.oid = d.objid
+    WHERE d.classid = 'pg_attrdef'::regclass AND d.refclassid = 'pg_proc'::regclass
+    UNION ALL
+    SELECT d.refobjid, rw.ev_class, 'view', NULL
+    FROM pg_depend d JOIN pg_rewrite rw ON rw.oid = d.objid
+    WHERE d.classid = 'pg_rewrite'::regclass AND d.refclassid = 'pg_proc'::regclass
+    UNION ALL
+    SELECT d.refobjid, i.indrelid, 'index', NULL
+    FROM pg_depend d JOIN pg_index i ON i.indexrelid = d.objid
+    WHERE d.classid = 'pg_class'::regclass AND d.refclassid = 'pg_proc'::regclass
+  ),
+  needed AS (
+    SELECT DISTINCT u.fn, u.rel, u.kind, r.role
+    FROM uses u
+    CROSS JOIN runtime r
+    JOIN pg_class c ON c.oid = u.rel
+    JOIN pg_namespace n ON n.oid = c.relnamespace
+    WHERE n.nspname = 'public'
+      AND CASE u.kind
+        -- A policy is evaluated for the roles it names (0 is PUBLIC), when
+        -- that role can reach the table at all.
+        WHEN 'policy' THEN
+          (0::oid = ANY (u.roles)
+           OR EXISTS (SELECT 1 FROM unnest(u.roles) pr
+                      WHERE pr <> 0 AND pg_has_role(r.role, pr, 'USAGE')))
+          AND (has_table_privilege(r.role, c.oid, 'SELECT')
+               OR has_table_privilege(r.role, c.oid, 'INSERT')
+               OR has_table_privilege(r.role, c.oid, 'UPDATE')
+               OR has_table_privilege(r.role, c.oid, 'DELETE'))
+        WHEN 'view' THEN has_table_privilege(r.role, c.oid, 'SELECT')
+        -- Constraints, defaults and indexes run when a row is written.
+        ELSE has_table_privilege(r.role, c.oid, 'INSERT')
+          OR has_table_privilege(r.role, c.oid, 'UPDATE')
+      END
+  )
+  SELECT nd.fn::regprocedure::text, nd.role::text,
+         string_agg(DISTINCT nd.kind || ' on ' || nd.rel::regclass::text, ', ')
+  FROM needed nd
+  JOIN pg_proc p ON p.oid = nd.fn
+  JOIN pg_namespace pn ON pn.oid = p.pronamespace
+  WHERE pn.nspname NOT IN ('pg_catalog', 'information_schema')
+    AND NOT has_function_privilege(nd.role, nd.fn, 'EXECUTE')
+  GROUP BY 1, 2
+  ORDER BY 1, 2;
+$$;
+
+CREATE OR REPLACE FUNCTION helm_test.check_function_grants()
+  RETURNS void
+  LANGUAGE plpgsql
+AS $$
+DECLARE
+  v_gaps  text;
+  v_count integer;
+BEGIN
+  SELECT string_agg(function_name || ' for ' || role_name || ' (' || used_by || ')',
+                    E'\n        ' ORDER BY function_name, role_name)
+    INTO v_gaps
+  FROM helm_test.function_grant_gaps();
+
+  -- Quantifying over something, as above: count the helm functions the schema
+  -- leans on at all, so a query that matched nothing cannot read as success.
+  SELECT count(DISTINCT d.refobjid) INTO v_count
+  FROM pg_depend d
+  JOIN pg_proc p ON p.oid = d.refobjid
+  JOIN pg_namespace n ON n.oid = p.pronamespace
+  WHERE d.refclassid = 'pg_proc'::regclass
+    AND d.classid IN ('pg_policy'::regclass, 'pg_constraint'::regclass,
+                      'pg_attrdef'::regclass, 'pg_rewrite'::regclass)
+    AND n.nspname = 'helm';
+
+  PERFORM helm_test.check(
+    format('the runtime roles can execute all %s helm functions that policies, '
+           'constraints, defaults and views call%s',
+           v_count, coalesce(E' — but not:\n        ' || v_gaps, '')),
+    v_count >= 20 AND v_gaps IS NULL);
+END;
+$$;
+
+-- ---------------------------------------------------------------------------
+-- helm_test.disable_user — sets app_user.disabled_at, as an administrator's
+-- tooling would.
+--
+-- Since 1540 helm_app may update only the columns the account page writes, so
+-- the suite (which runs as helm_app) cannot disable somebody the old way.
+-- SECURITY DEFINER and owned by a superuser, like plant_notification: a
+-- fixture, not an assertion. What is tested is what happens afterwards.
+-- ---------------------------------------------------------------------------
+CREATE OR REPLACE FUNCTION helm_test.disable_user(p_user uuid)
+  RETURNS void
+  LANGUAGE sql VOLATILE SECURITY DEFINER
+  SET search_path = public, helm, extensions, pg_catalog, pg_temp
+AS $$
+  UPDATE app_user SET disabled_at = now() WHERE id = p_user;
+$$;
+
 -- ---------------------------------------------------------------------------
 -- helm_test.plant_reminder — a real task_reminder row, for the RLS assertions.
 --
@@ -266,6 +401,9 @@ GRANT EXECUTE ON FUNCTION helm_test.check_raises(text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.ctx(uuid, uuid) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.rls_catalogue_gaps() TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check_rls_catalogue() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.function_grant_gaps() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.check_function_grants() TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.disable_user(uuid) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.plant_reminder(uuid, uuid, text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.reminder_visible(uuid, uuid, uuid) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.plant_notification(uuid, uuid, text, text) TO PUBLIC;
