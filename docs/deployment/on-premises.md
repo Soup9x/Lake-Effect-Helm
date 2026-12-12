@@ -592,7 +592,14 @@ refusal and deletion is an audit event.
 ## 8. Rotating the master key
 
 Rotating the KEK is much cheaper than rotating a data key: the DEK does not
-change, so no field ciphertext is touched. It is one column per tenant key.
+change, so no field ciphertext is touched. It is one column per wrapped key.
+
+The master key wraps keys in seven places, and the rotation job moves all of
+them: each client's data keys (passwords and documents), authenticator apps for
+local sign-in, the Entra / OpenID Connect and RADIUS secrets, the email
+password, and outbound and UniFi webhooks. Before migration 1530 it moved only
+the first, so removing the old version afterwards broke sign-in, email and
+webhooks.
 
 The order matters, and step 4 before step 3 is unrecoverable.
 
@@ -614,8 +621,8 @@ sudo chmod 0400 deploy/secrets/master.key
 # 2. Restart so the new ring is loaded.
 docker compose up -d --force-recreate web worker
 
-# 3. Re-wrap every tenant DEK onto v2. HELM_MAINTENANCE_ACTOR_ID attributes
-#    the key operation to a real person in the audit log.
+# 3. Re-wrap every key onto v2. HELM_MAINTENANCE_ACTOR_ID attributes the key
+#    operation to a real person in the audit log.
 HELM_MAINTENANCE_ACTOR_ID=<your app_user uuid> \
 docker compose --profile maintenance run --rm rotate-kek \
   --reason "annual master key rotation"
@@ -628,8 +635,21 @@ The job is idempotent, so an interrupted run is resumed by running it again. It
 reports what it could **not** re-wrap rather than skipping it, and exits
 non-zero — because the next thing you do is delete a key.
 
-`--dry-run` lists the tenants and key counts without writing anything, and
-needs no actor.
+"0 left" is counted, not assumed: after re-wrapping, the job asks the database
+how many keys in each of the seven places are still on any other version, and
+lists them by name if there are any. Only a run over everything can say it, so
+a run with `--tenant` never does. The maintenance actor has to be a member of
+every tenant, because each tenant's keys are moved inside that tenant's
+context; a tenant it cannot open (suspended, say) is reported as a failure and
+its keys as left behind.
+
+`--dry-run` lists the tenants and the keys on each version, without writing
+anything, and needs no actor.
+
+**If you removed the old version too early**, every key still on it stops
+opening: sign-in methods, email, webhooks, or client passwords, depending on
+what was left. Nothing is lost while you still have the old value. Put it back
+from `master.key.bak` (step 1 made that copy), restart, and run step 3 again.
 
 Under `vault-transit` this same command goes through `transit/rewrap`, so the
 plaintext DEK never enters the Helm process at all.
@@ -687,10 +707,20 @@ which is the thing you switched providers to avoid.
 
 ### Existing data
 
-Changing the provider does **not** re-wrap existing keys. Keep the old
-`local-keyfile` ring in place, switch the provider, and the rotation job in §8
-moves them across — `rotate-kek` re-wraps under whatever provider is configured.
-Remove the file only once it reports zero remaining.
+**Switching an existing install from the key file to Vault is not supported
+yet.** Set up Vault this way on a new install, before any data exists.
+
+Helm uses one provider at a time. The Vault provider cannot open a key the key
+file wrapped, and `rotate-kek` moves keys between versions of one master key,
+not between providers: moving a key into Vault would need `transit/encrypt`,
+which the policy above deliberately leaves out. (An earlier version of this
+guide said the rotation job would move them across. It cannot.)
+
+If you switch `HELM_KEK_PROVIDER` on a server that already has data, every
+client password, sign-in method and email setting stops opening until you
+switch it back. Nothing is lost while the key file is still there: set the
+provider back, keep the file, and restart. `rotate-kek` checks for this before
+it writes anything, lists what was wrapped by the other provider, and stops.
 
 ---
 

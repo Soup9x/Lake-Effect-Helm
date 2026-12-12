@@ -14,16 +14,11 @@
  */
 import { createHmac, randomBytes, timingSafeEqual } from 'node:crypto';
 import { openField, sealField, wipe, type Envelope, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+// Distinct from the tenant, RADIUS, OIDC and outbound-webhook contexts, so a
+// wrapped DEK copied between tables fails to unwrap rather than quietly working.
+// Kept in kek.ts so master key rotation re-derives the same one.
+import { unifiWebhookKeyContext as webhookKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
-
-/**
- * Distinct from the tenant, RADIUS, OIDC and outbound-webhook contexts, so a
- * wrapped DEK copied between tables fails to unwrap rather than quietly working.
- */
-function webhookKeyContext(tenantId: string): EncryptionContext {
-  return { 'helm:purpose': 'unifi-webhook-signing', 'helm:tenant': tenantId };
-}
 
 /**
  * Bound to the MAPPING, not the tenant. A tenant has many controllers, and

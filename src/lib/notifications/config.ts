@@ -21,18 +21,10 @@
  */
 import { createHash } from 'node:crypto';
 import { openField, sealField, wipe, type Envelope, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+// The encryption context this DEK is bound to, distinct from the tenant, RADIUS
+// and OIDC ones. Kept in kek.ts so master key rotation re-derives it.
+import { webhookEndpointKeyContext as webhookKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
-
-/**
- * The encryption context this DEK is bound to.
- *
- * Distinct from the tenant, RADIUS and OIDC contexts, so a wrapped DEK copied
- * between tables fails to unwrap rather than quietly working.
- */
-function webhookKeyContext(tenantId: string): EncryptionContext {
-  return { 'helm:purpose': 'webhook-endpoint-url', 'helm:tenant': tenantId };
-}
 
 /**
  * The AAD binding.

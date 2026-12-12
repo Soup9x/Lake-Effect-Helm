@@ -104,24 +104,37 @@ export class DekCache {
 
     this.#misses += 1;
 
+    // The placeholder this unwrap owns. When it lands, it is cached only if
+    // this placeholder is still the entry: an invalidate() or clear() while
+    // the KMS call was in flight removed it, and caching the result anyway
+    // would quietly undo the invalidation for another whole TTL (a suspended
+    // tenant's key back in memory, say). For the same reason a failure clears
+    // only its own placeholder, never a newer entry that replaced it.
+    const entry: CacheEntry = { dek: Buffer.alloc(0), expiresAt: now + this.#ttlMs };
+
     const pending = this.#provider
       .unwrapDek(request.wrappedDek, request.kekId, request.context)
       .then((dek) => {
-        this.#store(request.dataKeyId, dek);
+        if (this.#entries.get(request.dataKeyId) === entry) {
+          this.#store(request.dataKeyId, dek);
+        } else {
+          // Not cached, so nothing else will wipe it. Every caller that joined
+          // this unwrap has its own copy by the time macrotasks run again.
+          setImmediate(() => this.#zero(dek));
+        }
         return dek;
       })
       .catch((err: unknown) => {
         // Never cache a failure: a transient KMS outage must not poison the
         // entry for the rest of the TTL.
-        this.#entries.delete(request.dataKeyId);
+        if (this.#entries.get(request.dataKeyId) === entry) {
+          this.#entries.delete(request.dataKeyId);
+        }
         throw err;
       });
 
-    this.#entries.set(request.dataKeyId, {
-      dek: Buffer.alloc(0),
-      expiresAt: now + this.#ttlMs,
-      pending,
-    });
+    entry.pending = pending;
+    this.#entries.set(request.dataKeyId, entry);
 
     return pending.then(copyOf);
   }
@@ -129,6 +142,8 @@ export class DekCache {
   /**
    * Drop a single key. Call this when a DEK is retired or a tenant is
    * suspended — the TTL alone would leave it usable for minutes afterwards.
+   * An unwrap of that key already in flight still answers its callers, but its
+   * result is not cached.
    */
   invalidate(dataKeyId: string): void {
     this.#evict(dataKeyId);

@@ -22,13 +22,21 @@ import type { HelmTx } from '../db/client';
 import { withTenant, withoutTenantContext } from '../db/client';
 import { HelmCryptoError } from '../crypto/errors';
 import {
+  localTotpKeyContext,
+  oidcKeyContext,
+  radiusKeyContext,
+  smtpKeyContext,
   supportsRewrap,
   tenantKeyContext,
+  unifiWebhookKeyContext,
+  webhookEndpointKeyContext,
   type EncryptionContext,
   type KekProvider,
+  type RewrappingKekProvider,
 } from '../crypto/kek';
 import { wipe } from '../crypto/envelope';
 import { NoActiveDataKeyError } from './errors';
+import type { KekStore, KekVersionInUse } from './kek-rotation';
 
 export interface DataKeyRow {
   id: string;
@@ -48,6 +56,30 @@ interface RawDataKeyRow {
   kek_id: string;
   wrap_provider: string;
   wrap_context: Record<string, string>;
+}
+
+/** The five stores that belong to a tenant, and the context each wrapped with. */
+type TenantKekStore = Exclude<KekStore, 'tenant_data_key' | 'local_totp'>;
+
+const TENANT_STORE_CONTEXT: Record<TenantKekStore, (tenantId: string) => EncryptionContext> = {
+  oidc_provider: oidcKeyContext,
+  radius_config: radiusKeyContext,
+  smtp_setting: smtpKeyContext,
+  webhook_endpoint: webhookEndpointKeyContext,
+  unifi_site_mapping: unifiWebhookKeyContext,
+};
+
+function isTenantKekStore(store: string): store is TenantKekStore {
+  return Object.hasOwn(TENANT_STORE_CONTEXT, store);
+}
+
+/** One wrapped key outside tenant_data_key, as helm.kek_store_keys() lists it. */
+interface StoreKeyRow {
+  store: KekStore;
+  rowId: string;
+  kekId: string;
+  wrappedDek: Buffer;
+  context: EncryptionContext;
 }
 
 function toDataKey(row: RawDataKeyRow): DataKeyRow {
@@ -312,20 +344,20 @@ export class TenantKeyService {
    * re-wrapping is neither possible nor meaningful. Retired and retiring keys
    * ARE included, because history must stay readable, and because an old KEK
    * version cannot be retired from the key ring until nothing references it.
+   *
+   * The tenant's five other stores that wrap their own DEK under the KEK (the
+   * OpenID Connect and RADIUS secrets, the email password, outbound and UniFi
+   * webhooks) move in the same transaction. Until 1530 they did not, and
+   * retiring the old version afterwards broke sign-in, email and webhooks.
+   * Authenticator seeds belong to people, not tenants: see
+   * rewrapPersonKeysUnderCurrentKek().
    */
   async rewrapUnderCurrentKek(
     tenantId: string,
     actorId: string,
     reason: string,
   ): Promise<KekRewrapResult> {
-    const kek = this.kek;
-    if (!supportsRewrap(kek)) {
-      throw new HelmCryptoError(
-        'kek_unavailable',
-        `the ${kek.provider} provider cannot re-wrap an existing DEK, so the master key ` +
-          'cannot be rotated without re-encrypting every secret',
-      );
-    }
+    const kek = this.#rewrapper();
 
     return withTenant(
       { tenantId, actorId },
@@ -338,7 +370,15 @@ export class TenantKeyService {
           FOR UPDATE
         `;
 
-        const result: KekRewrapResult = { tenantId, rewrapped: 0, unchanged: 0, failed: [] };
+        const result: KekRewrapResult = {
+          tenantId,
+          rewrapped: 0,
+          unchanged: 0,
+          failed: [],
+          stores: emptyStoreResult(),
+          kekIds: [],
+        };
+        const landedOn = new Set<string>();
 
         for (const row of rows) {
           // Re-derive the context rather than trusting the stored copy: it is
@@ -358,6 +398,7 @@ export class TenantKeyService {
             });
             continue;
           }
+          landedOn.add(next.kekId);
 
           if (next.kekId === row.kek_id) {
             result.unchanged += 1;
@@ -385,15 +426,64 @@ export class TenantKeyService {
           result.rewrapped += 1;
         }
 
+        // The five tenant stores. Listed through a function granted to this
+        // role alone, because it may not read those tables itself.
+        const listed = await tx<{ store: string; row_id: string; kek_id: string; wrapped_dek: Buffer }[]>`
+          SELECT store, row_id, kek_id, wrapped_dek FROM helm.kek_store_keys()
+        `;
+        const storeRows: StoreKeyRow[] = [];
+        for (const row of listed) {
+          if (!isTenantKekStore(row.store)) {
+            // A store this code does not know the context of cannot be
+            // re-wrapped safely; say so rather than guess.
+            result.stores.failed.push({
+              store: row.store as KekStore,
+              rowId: row.row_id,
+              kekId: row.kek_id,
+              reason: `no encryption context is known for ${row.store}`,
+            });
+            continue;
+          }
+          storeRows.push({
+            store: row.store,
+            rowId: row.row_id,
+            kekId: row.kek_id,
+            wrappedDek: row.wrapped_dek,
+            context: TENANT_STORE_CONTEXT[row.store](tenantId),
+          });
+        }
+
+        await rewrapStoreRows(tx, kek, storeRows, result.stores, async (row, toKekId) => {
+          await tx`
+            SELECT helm.audit(
+              'key.kek_rewrapped', ${row.store}, ${row.rowId}::uuid, 'success',
+              NULL, NULL, ${reason},
+              ${tx.json({
+                store: row.store,
+                from_kek_id: row.kekId,
+                to_kek_id: toKekId,
+                provider: kek.provider,
+              })}::jsonb
+            )
+          `;
+        });
+        for (const id of result.stores.kekIds) landedOn.add(id);
+        result.kekIds = [...landedOn].sort();
+
         // A partial failure is recorded too. The operator needs to know a key
         // was left behind BEFORE they delete the old master key version, and a
         // log line on a machine nobody reads is not that record.
-        if (result.failed.length > 0) {
+        if (result.failed.length > 0 || result.stores.failed.length > 0) {
           await tx`
             SELECT helm.audit(
               'key.kek_rewrap_incomplete', 'tenant', ${tenantId}::uuid, 'error',
               NULL, NULL, ${reason},
-              ${tx.json({ failed: result.failed, rewrapped: result.rewrapped })}::jsonb
+              ${tx.json({
+                failed: result.failed,
+                rewrapped: result.rewrapped,
+                stores_failed: result.stores.failed,
+                stores_rewrapped: result.stores.rewrapped,
+              })}::jsonb
             )
           `;
         }
@@ -402,6 +492,76 @@ export class TenantKeyService {
       },
       { role: 'keyAdmin' },
     );
+  }
+
+  /**
+   * Move every authenticator seed's DEK (local_totp) onto the current KEK
+   * version.
+   *
+   * These belong to people, who may be members of several tenants or of none,
+   * so this runs once per rotation, outside any tenant context. That also means
+   * there is no tenant audit log to write to: rotate-kek reports the counts, as
+   * enrolment itself is not in a tenant's audit log either.
+   */
+  async rewrapPersonKeysUnderCurrentKek(): Promise<StoreRewrapResult> {
+    const kek = this.#rewrapper();
+
+    return withoutTenantContext(
+      async (tx) => {
+        const listed = await tx<{ user_id: string; kek_id: string; wrapped_dek: Buffer }[]>`
+          SELECT user_id, kek_id, wrapped_dek FROM helm.kek_totp_keys()
+        `;
+        const result = emptyStoreResult();
+        await rewrapStoreRows(
+          tx,
+          kek,
+          listed.map((row) => ({
+            store: 'local_totp',
+            rowId: row.user_id,
+            kekId: row.kek_id,
+            wrappedDek: row.wrapped_dek,
+            context: localTotpKeyContext(row.user_id),
+          })),
+          result,
+        );
+        return result;
+      },
+      { role: 'keyAdmin' },
+    );
+  }
+
+  /**
+   * How many keys each store holds under each master key version, across
+   * every tenant. Counts only, through helm.kek_versions_in_use(): this is
+   * what rotate-kek checks before it says an old version can be retired.
+   */
+  async kekVersionsInUse(): Promise<KekVersionInUse[]> {
+    return withoutTenantContext(
+      async (sql) => {
+        const rows = await sql<{ store: string; wrap_provider: string; kek_id: string; keys: string }[]>`
+          SELECT store, wrap_provider, kek_id, keys FROM helm.kek_versions_in_use()
+        `;
+        return rows.map((r) => ({
+          store: r.store as KekStore,
+          wrapProvider: r.wrap_provider,
+          kekId: r.kek_id,
+          keys: Number(r.keys),
+        }));
+      },
+      { role: 'keyAdmin' },
+    );
+  }
+
+  #rewrapper(): RewrappingKekProvider {
+    const kek = this.kek;
+    if (!supportsRewrap(kek)) {
+      throw new HelmCryptoError(
+        'kek_unavailable',
+        `the ${kek.provider} provider cannot re-wrap an existing DEK, so the master key ` +
+          'cannot be rotated without re-encrypting every secret',
+      );
+    }
+    return kek;
   }
 
   /**
@@ -455,6 +615,86 @@ export interface KekRewrapResult {
   unchanged: number;
   /** Keys whose old KEK version this process no longer holds. */
   failed: { generation: number; kekId: string; reason: string }[];
+  /** The tenant's five other stores that wrap a DEK under the KEK (1530). */
+  stores: StoreRewrapResult;
+  /** Every KEK id a re-wrap landed on, which is the current version. */
+  kekIds: string[];
+}
+
+/** The same counts for the keys outside tenant_data_key. */
+export interface StoreRewrapResult {
+  /** Keys that moved onto the current KEK version. */
+  rewrapped: number;
+  /** Keys already on it. */
+  unchanged: number;
+  /**
+   * Keys re-sealed by somebody else between being read and being swapped, say
+   * by an administrator saving a new SMTP password. Left alone: the new one was
+   * sealed under the current version anyway, and writing the old key's re-wrap
+   * over it would make the new secret unreadable.
+   */
+  changed: number;
+  /** Keys whose old KEK version this process no longer holds, or could not open. */
+  failed: { store: KekStore; rowId: string; kekId: string; reason: string }[];
+  /** Every KEK id a re-wrap landed on. */
+  kekIds: string[];
+}
+
+function emptyStoreResult(): StoreRewrapResult {
+  return { rewrapped: 0, unchanged: 0, changed: 0, failed: [], kekIds: [] };
+}
+
+/**
+ * Re-wrap keys outside tenant_data_key and swap each in with
+ * helm.rewrap_store_key(), which writes only if the row still holds exactly
+ * the key that was read. `audit` runs for each key that moved.
+ */
+async function rewrapStoreRows(
+  tx: HelmTx,
+  kek: RewrappingKekProvider,
+  rows: StoreKeyRow[],
+  result: StoreRewrapResult,
+  audit?: (row: StoreKeyRow, toKekId: string) => Promise<void>,
+): Promise<void> {
+  const landedOn = new Set(result.kekIds);
+
+  for (const row of rows) {
+    let next;
+    try {
+      next = await kek.rewrapDek(row.wrappedDek, row.kekId, row.context);
+    } catch (error) {
+      result.failed.push({
+        store: row.store,
+        rowId: row.rowId,
+        kekId: row.kekId,
+        reason: error instanceof Error ? error.message : 'unknown failure',
+      });
+      continue;
+    }
+    landedOn.add(next.kekId);
+
+    if (next.kekId === row.kekId) {
+      result.unchanged += 1;
+      continue;
+    }
+
+    const [swapped] = await tx<{ ok: boolean }[]>`
+      SELECT helm.rewrap_store_key(
+        ${row.store}, ${row.rowId}::uuid,
+        ${row.kekId}, ${row.wrappedDek},
+        ${next.kekId}, ${next.wrapped}, ${kek.provider}
+      ) AS ok
+    `;
+    if (!swapped?.ok) {
+      result.changed += 1;
+      continue;
+    }
+
+    await audit?.(row, next.kekId);
+    result.rewrapped += 1;
+  }
+
+  result.kekIds = [...landedOn].sort();
 }
 
 export interface RotationBacklogEntry {
