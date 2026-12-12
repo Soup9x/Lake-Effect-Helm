@@ -171,7 +171,16 @@ authentication by construction rather than by coincidence.
 
 This is not the same operation as rotating a data key, and conflating them is
 expensive. Rotating the DEK re-encrypts every secret. Rotating the KEK re-wraps
-one column per tenant key and touches no ciphertext at all.
+one column per wrapped key and touches no ciphertext at all.
+
+The KEK wraps keys in seven tables. `tenant_data_key` holds each tenant's data
+keys; six more seal one value each under a DEK of their own, bound to a context
+naming its purpose so a wrapped key copied between tables fails to open:
+`local_totp` (authenticator seeds, per person), `oidc_provider`,
+`radius_config`, `smtp_setting`, `webhook_endpoint` and `unifi_site_mapping`.
+All the contexts live in `src/lib/crypto/kek.ts`, because rotation must
+re-derive exactly the one each store wrapped with. Until 1530 rotation moved
+only `tenant_data_key`.
 
 A single-key local file has no equivalent of a KMS key version: overwriting it
 would make every existing tenant DEK permanently unopenable. So the key ring is
@@ -185,15 +194,30 @@ versioned:
 look up whichever version actually sealed that row. The procedure:
 
 1. Add the new version, point `current` at it, **keep the old version**, restart.
-2. `pnpm helm:rotate-kek` — re-wraps every non-destroyed DEK onto the new version.
+2. `pnpm helm:rotate-kek` — re-wraps every non-destroyed key in all seven tables onto the new version.
 3. Confirm `0 left on an older KEK version`.
 4. Only now remove the old version from the key ring.
 
-Step 4 before step 3 is unrecoverable. `rewrapUnderCurrentKek()` is therefore
-idempotent (a resumed rotation re-runs safely), reports what it could *not*
-re-wrap rather than skipping it, writes a `key.kek_rewrap_incomplete` audit row
-on partial failure, and exits non-zero — because the operator is about to delete
-a key based on that answer.
+Step 4 before step 3 makes every key still on the old version unopenable until
+it is put back. `rewrapUnderCurrentKek()` is therefore idempotent (a resumed
+rotation re-runs safely), reports what it could *not* re-wrap rather than
+skipping it, writes a `key.kek_rewrap_incomplete` audit row on partial failure,
+and the job exits non-zero — because the operator is about to delete a key based
+on that answer. "0 left" is counted from `helm.kek_versions_in_use()` (keys per
+table and version, counts only) after the run, not inferred from the run.
+
+The key admin role can write `tenant_data_key` and no other table that holds a
+key. It moves the other six through `helm.kek_store_keys()` /
+`helm.kek_totp_keys()` (wrapped keys only) and `helm.rewrap_store_key()`, a
+compare-and-swap that writes only if the row still holds exactly the key that
+was read: a row re-sealed meanwhile (a new SMTP password saved mid-rotation) is
+left alone rather than overwritten with the old key's re-wrap, which would make
+the new secret unreadable. All four are granted to `helm_key_admin` alone.
+
+Rotation stays within one provider. The Vault provider cannot open a key-file
+key, and moving one into Vault would need `transit/encrypt`, which Helm's Vault
+policy deliberately omits, so `rotate-kek` refuses up front when any key was
+wrapped by a provider other than the configured one.
 
 Retired and retiring keys are re-wrapped too: history must stay readable, and an
 old KEK version cannot be dropped while anything still references it. Destroyed
@@ -206,6 +230,14 @@ minimal RLS bypass: `EXECUTE` to `helm_key_admin` only (so it is unreachable
 from a request), returning names and key counts and nothing else. The
 alternative — `BYPASSRLS` on the rotation role — would have handed it the whole
 database instead of a list of names.
+
+### Data key rotation
+
+> **Status: built and tested, not yet runnable.** No command or job calls
+> `beginRotation()` outside the tests, the backlog below counts live secrets
+> only (client documents and attachments, sealed under the same data key, are
+> not in it), and there is no destroy step. Rotate the *master* key (above) when
+> the master key is suspect; a suspect data key has no supported path yet.
 
 ### Rotation is a state machine, not a swap
 
@@ -360,6 +392,7 @@ pnpm verify      # typecheck + migration manifest + every vitest suite + schema 
 | `tests/unit/envelope.test.ts` | Round-trip, tamper rejection, AAD replay across tenant/secret/field/version, KEK context binding, DEK cache semantics, blind index |
 | `tests/integration/secrets.test.ts` | Real encryption path, audit coupling, the full authorisation ladder, denial durability |
 | `tests/integration/rotation.test.ts` | Key state machine, re-encryption, backlog convergence, stale-version guard |
+| `tests/integration/kek-rotation-stores.test.ts` | Master key rotation across all seven tables, then every store opened with the old version gone; compare-and-swap; `rotate-kek` end to end, including the provider check |
 | `tests/integration/graph.test.ts` | Canonicalisation, inverse map parity with SQL, intrinsic edges, traversal, isolation boundary |
 
 Integration tests run against a real cluster as the real non-superuser roles.
