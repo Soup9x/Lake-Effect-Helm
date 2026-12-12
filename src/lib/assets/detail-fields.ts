@@ -273,8 +273,3 @@ export function subnetMaskOf(cidr: string | null | undefined): string | null {
   const mask = bits === 0 ? 0 : (0xffffffff << (32 - bits)) >>> 0;
   return [24, 16, 8, 0].map((shift) => (mask >>> shift) & 0xff).join('.');
 }
-
-/** Split a list field's text into values: one per line or comma separated. */
-export function splitList(value: string): string[] {
-  return value.split(/[\n,]/).map((v) => v.trim()).filter((v) => v !== '');
-}
