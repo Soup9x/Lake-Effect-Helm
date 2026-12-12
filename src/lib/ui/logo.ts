@@ -20,10 +20,18 @@
  */
 export function logoSrc(
   organizationId: string,
-  hasUploadedLogo: boolean,
+  /**
+   * The uploaded logo's version (its sha256 in hex, or any prefix of it), or
+   * null when there is none. The version goes in the URL so the browser can
+   * keep the image for a year and show it straight from its cache: a new
+   * upload has a new sha, so a new URL, and is fetched once.
+   */
+  uploadedVersion: string | null,
   pastedUrl: string | null | undefined,
 ): string | null {
-  if (hasUploadedLogo) return `/api/organizations/${organizationId}/logo`;
+  if (uploadedVersion) {
+    return `/api/organizations/${organizationId}/logo?v=${encodeURIComponent(uploadedVersion)}`;
+  }
   // An empty string is what an HTML form sends for a cleared text field, and
   // <img src=""> re-requests the current page — so it is treated as absent
   // rather than passed through.
