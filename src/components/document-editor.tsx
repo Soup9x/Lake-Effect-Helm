@@ -11,17 +11,24 @@
  * IMAGES ARE ATTACHMENTS. "Insert image" uploads the file as an attachment of
  * the page (encrypted, audited, downloadable like any other) and places its
  * download URL; the page owns the bytes, not the editor.
+ *
+ * ONE LINK EXTENSION, StarterKit's. Since Tiptap 3 StarterKit includes Link,
+ * so it is configured there; adding a second one left StarterKit's defaults in
+ * charge, and those open a link in a new tab when an author clicks it to edit.
+ * A click while editing now places the cursor. A reader's click is left to the
+ * browser, which follows the link in a new tab. Where a link may point is
+ * isAllowedDocumentHref's decision, not `protocols` (which only adds schemes).
  */
 import { useEffect } from 'react';
 import { EditorContent, useEditor, type JSONContent } from '@tiptap/react';
 import StarterKit from '@tiptap/starter-kit';
-import Link from '@tiptap/extension-link';
 import Image from '@tiptap/extension-image';
 import {
   Bold, Code, Heading1, Heading2, Heading3, ImagePlus, Italic, Link2, List, ListOrdered,
   Minus, Quote, Redo2, Strikethrough, Undo2,
 } from 'lucide-react';
 import { cn } from '@/lib/ui/cn';
+import { isAllowedDocumentHref } from '@/lib/documents/link-href';
 
 export type { JSONContent };
 
@@ -39,8 +46,15 @@ export function DocumentEditor({
 }) {
   const editor = useEditor({
     extensions: [
-      StarterKit.configure({ heading: { levels: [1, 2, 3] } }),
-      Link.configure({ openOnClick: !editable, autolink: true, protocols: ['http', 'https', 'mailto'] }),
+      StarterKit.configure({
+        heading: { levels: [1, 2, 3] },
+        link: {
+          openOnClick: false,
+          autolink: true,
+          defaultProtocol: 'https',
+          isAllowedUri: (url, ctx) => ctx.defaultValidate(url) && isAllowedDocumentHref(url),
+        },
+      }),
       Image.configure({ allowBase64: false }),
     ],
     content,
@@ -81,11 +95,16 @@ export function DocumentEditor({
     const previous = editor!.getAttributes('link').href as string | undefined;
     const url = window.prompt('Link to', previous ?? 'https://');
     if (url === null) return;
-    if (url.trim() === '') {
+    const href = url.trim();
+    if (href === '') {
       editor!.chain().focus().extendMarkRange('link').unsetLink().run();
       return;
     }
-    editor!.chain().focus().extendMarkRange('link').setLink({ href: url.trim() }).run();
+    if (!isAllowedDocumentHref(href)) {
+      window.alert('A link can go to a web page (https://), an email address (mailto:), a phone number (tel:) or a page in Helm.');
+      return;
+    }
+    editor!.chain().focus().extendMarkRange('link').setLink({ href }).run();
   }
 
   async function insertImage() {
