@@ -1,5 +1,5 @@
 /**
- * The Global tab's Assets and Configurations lists: every client's entries in
+ * The Global tab's Assets and Credentials lists: every client's entries in
  * one grid, narrowed by filters that live in the URL.
  *
  * READ UNDER RLS like every list. An MSP technician sees every client they are
@@ -59,6 +59,10 @@ export interface GlobalFilters {
   site: string | null;
   view: 'all' | 'shared' | 'internal';
   archived: boolean;
+  /** Only entries carrying this tag (asset_node.tags, lowercased). */
+  tag: string | null;
+  /** Assets narrowed to Configurations: the device type (?device=). */
+  deviceType: string | null;
 }
 
 type Search = Record<string, string | string[] | undefined>;
@@ -76,6 +80,8 @@ export function readGlobalFilters(search: Search, types: ReadonlySet<string>): G
   const type = one(search.type);
   const status = one(search.status);
   const view = one(search.view);
+  const tag = one(search.tag)?.trim().toLowerCase().slice(0, 100) || null;
+  const deviceType = one(search.device);
   return {
     client: client && isUuid(client) ? client : null,
     // A location belongs to one client, so it only narrows within one.
@@ -84,11 +90,13 @@ export function readGlobalFilters(search: Search, types: ReadonlySet<string>): G
     status: status && STATUS_SET.has(status) ? status : null,
     view: view === 'shared' || view === 'internal' ? view : 'all',
     archived: one(search.archived) === '1',
+    tag,
+    // A device type only means something once the list is narrowed to devices.
+    deviceType: type === 'device' && deviceType && DEVICE_TYPE_SET.has(deviceType) ? deviceType : null,
   };
 }
 
 export const readAssetFilters = (search: Search) => readGlobalFilters(search, ASSET_TYPE_SET);
-export const readConfigurationFilters = (search: Search) => readGlobalFilters(search, DEVICE_TYPE_SET);
 export const readCredentialFilters = (search: Search) => readGlobalFilters(search, CREDENTIAL_TYPE_SET);
 
 export interface GlobalRow {
@@ -102,6 +110,7 @@ export interface GlobalRow {
   archived: boolean;
   updated_at: Date;
   updated_by_name: string | null;
+  tags: string[];
 }
 
 export interface GlobalAssetRow extends GlobalRow {
@@ -110,10 +119,8 @@ export interface GlobalAssetRow extends GlobalRow {
   /** A licence's seats; NULL on every other type. */
   seats_used: number | null;
   seats_purchased: number | null;
-}
-
-export interface GlobalConfigurationRow extends GlobalRow {
-  device_type: string;
+  /** A device's own columns; NULL on every other type. */
+  device_type: string | null;
   operating_system: string | null;
   os_version: string | null;
   primary_ip: string | null;
@@ -144,6 +151,7 @@ function common(tx: HelmTx, f: GlobalFilters) {
     ${f.status ? tx`AND n.status = ${f.status}::node_status` : tx``}
     ${f.view === 'all' ? tx`` : tx`AND n.is_internal_only = ${f.view === 'internal'}`}
     ${f.archived ? tx`` : tx`AND n.archived_at IS NULL`}
+    ${f.tag ? tx`AND ${f.tag}::text = ANY (n.tags)` : tx``}
   `;
 }
 
@@ -153,8 +161,11 @@ export async function listGlobalAssets(tx: HelmTx, f: GlobalFilters): Promise<Gl
     SELECT n.id, n.name, n.organization_id, o.name AS organization_name, s.name AS site_name,
            n.node_type::text, t.name AS flexible_type_name, n.status::text, n.is_internal_only,
            n.archived_at IS NOT NULL AS archived, n.updated_at, u.name AS updated_by_name,
-           lic.seats_used, lic.seats_purchased
+           lic.seats_used, lic.seats_purchased, n.tags,
+           d.device_type::text, d.operating_system, d.os_version, host(d.primary_ip) AS primary_ip,
+           d.serial_number, d.warranty_expires_at
     FROM asset_node n
+    LEFT JOIN device d ON d.id = n.id
     JOIN organization o ON o.id = n.organization_id
     LEFT JOIN site s ON s.id = n.site_id AND s.deleted_at IS NULL
     LEFT JOIN app_user u ON u.id = n.updated_by
@@ -162,28 +173,7 @@ export async function listGlobalAssets(tx: HelmTx, f: GlobalFilters): Promise<Gl
     LEFT JOIN flexible_asset_record r ON r.id = n.id
     LEFT JOIN flexible_asset_type t ON t.id = r.type_id
     WHERE n.node_type = ANY (${types}::node_type[])
-      ${common(tx, f)}
-    ORDER BY lower(o.name), lower(n.name)
-    LIMIT ${GLOBAL_LIST_LIMIT}
-  `;
-}
-
-export async function listGlobalConfigurations(
-  tx: HelmTx, f: GlobalFilters,
-): Promise<GlobalConfigurationRow[]> {
-  return tx<GlobalConfigurationRow[]>`
-    SELECT n.id, n.name, n.organization_id, o.name AS organization_name, s.name AS site_name,
-           n.status::text, n.is_internal_only, n.archived_at IS NOT NULL AS archived,
-           n.updated_at, u.name AS updated_by_name,
-           d.device_type::text, d.operating_system, d.os_version, host(d.primary_ip) AS primary_ip,
-           d.serial_number, d.warranty_expires_at
-    FROM asset_node n
-    JOIN device d ON d.id = n.id
-    JOIN organization o ON o.id = n.organization_id
-    LEFT JOIN site s ON s.id = n.site_id AND s.deleted_at IS NULL
-    LEFT JOIN app_user u ON u.id = n.updated_by
-    WHERE n.node_type = 'device'
-      ${f.type ? tx`AND d.device_type = ${f.type}::device_type` : tx``}
+      ${f.deviceType ? tx`AND d.device_type = ${f.deviceType}::device_type` : tx``}
       ${common(tx, f)}
     ORDER BY lower(o.name), lower(n.name)
     LIMIT ${GLOBAL_LIST_LIMIT}
@@ -201,7 +191,7 @@ export async function listGlobalCredentials(
   return tx<GlobalCredentialRow[]>`
     SELECT n.id, n.name, n.organization_id, o.name AS organization_name, s.name AS site_name,
            n.status::text, n.is_internal_only, n.archived_at IS NOT NULL AS archived,
-           n.updated_at, u.name AS updated_by_name,
+           n.updated_at, u.name AS updated_by_name, n.tags,
            c.credential_type::text, c.username, c.url,
            c.totp_secret_id IS NOT NULL AS has_totp,
            m.label AS secret_label, m.id::text AS secret_id, m.sensitivity::text,
@@ -220,9 +210,15 @@ export async function listGlobalCredentials(
   `;
 }
 
-/** The pickers: clients this reader can see, and the chosen client's locations. */
-export async function globalFilterOptions(tx: HelmTx, client: string | null) {
-  const [clients, sites] = await Promise.all([
+/**
+ * The pickers: clients this reader can see, the chosen client's locations, and
+ * every tag in use on the given kinds of entry (through RLS, so only tags on
+ * entries this reader can see).
+ */
+export async function globalFilterOptions(
+  tx: HelmTx, client: string | null, tagTypes: readonly string[] = [],
+) {
+  const [clients, sites, tagRows] = await Promise.all([
     tx<{ id: string; name: string }[]>`
       SELECT id, name FROM organization WHERE archived_at IS NULL ORDER BY lower(name)
     `,
@@ -233,6 +229,16 @@ export async function globalFilterOptions(tx: HelmTx, client: string | null) {
           ORDER BY lower(name)
         `
       : Promise.resolve([]),
+    tagTypes.length > 0
+      ? tx<{ tag: string }[]>`
+          SELECT DISTINCT t AS tag
+          FROM asset_node n, unnest(n.tags) AS t
+          WHERE n.node_type = ANY (${tagTypes as string[]}::node_type[]) AND n.archived_at IS NULL
+            ${client ? tx`AND n.organization_id = ${client}::uuid` : tx``}
+          ORDER BY 1
+          LIMIT 500
+        `
+      : Promise.resolve([]),
   ]);
-  return { clients, sites };
+  return { clients, sites, tags: tagRows.map((r) => r.tag) };
 }

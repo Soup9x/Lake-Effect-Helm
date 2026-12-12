@@ -761,10 +761,17 @@ const PAGES: { name: string; load: () => Promise<unknown> }[] = [
       }),
   },
   {
-    name: 'the Global Configurations list',
+    name: 'the Global Assets list, narrowed to Configurations (what Global → Configurations was)',
     load: async () =>
-      (await import('../../src/app/(app)/global/configurations/page')).default({
-        searchParams: p({ client: IDS.orgAcme, site: siteId, type: 'firewall' }),
+      (await import('../../src/app/(app)/global/assets/page')).default({
+        searchParams: p({ client: IDS.orgAcme, site: siteId, type: 'device', device: 'firewall', tag: 'edge' }),
+      }),
+  },
+  {
+    name: 'the Device lifecycle page, narrowed to one count',
+    load: async () =>
+      (await import('../../src/app/(app)/global/lifecycle/page')).default({
+        searchParams: p({ issue: 'os_eol' }),
       }),
   },
   {
@@ -1782,6 +1789,19 @@ describe('a malformed id in the path', () => {
       );
     });
   }
+});
+
+describe('Global → Configurations', () => {
+  // Folded into Global → Assets (2026-12-12): it renders nothing of its own,
+  // so it is not in PAGES; an old link lands on Assets with its filters.
+  it('redirects to Assets narrowed to devices, keeping its filters', async () => {
+    await expect(
+      (await import('../../src/app/(app)/global/configurations/page')).default({
+        searchParams: p({ client: IDS.orgAcme, type: 'firewall' }),
+      }),
+    ).rejects.toSatisfy((error: unknown) => String((error as { digest?: string }).digest)
+      .includes(`/global/assets?client=${IDS.orgAcme}&device=firewall&type=device`));
+  });
 });
 
 /** Every CardTitle's text in a rendered tree, in order. */
