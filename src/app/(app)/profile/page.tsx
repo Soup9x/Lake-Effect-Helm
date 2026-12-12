@@ -11,6 +11,7 @@ import { ProfileForm } from '@/components/profile-form';
 import { readMyPreferences } from '@/lib/ui/account-queries';
 import { AvatarControl } from '@/components/avatar-control';
 import { avatarUrls } from '@/lib/avatars/service';
+import { listTimezoneNames, readTenantTimezone } from '@/lib/tenant/queries';
 
 interface CredentialRow {
   must_change: boolean;
@@ -30,29 +31,20 @@ interface CredentialRow {
 export default async function ProfilePage() {
   const identity = await getServerIdentity();
 
-  const { credential, timezones, avatarUrl } = await withTenant(actorOf(identity), async (tx) => {
-    const [credentialRows, timezoneRows, avatars] = await Promise.all([
+  const { credential, timezones, teamTimezone, avatarUrl } = await withTenant(actorOf(identity), async (tx) => {
+    const [credentialRows, timezones, teamTimezone, avatars] = await Promise.all([
       // The view carries no hash — helm_app holds column grants that exclude
       // it. Its only job is to answer "do you have a local password, and did
       // somebody else choose it".
       tx<CredentialRow[]>`SELECT must_change, password_changed_at FROM v_my_local_credential`,
-      /*
-       * The zone names this server knows, so the picker cannot offer one the
-       * 0630 trigger would refuse — the database validates the value, and a
-       * browser with newer tzdata would otherwise offer a zone it rejects.
-       * Filtered to the Region/City shape: pg_timezone_names also carries
-       * legacy aliases, POSIX strings and abbreviations nobody means.
-       */
-      tx<{ name: string }[]>`
-        SELECT name FROM pg_timezone_names
-        WHERE name LIKE '%/%' AND name NOT LIKE 'posix/%' AND name NOT LIKE 'right/%'
-        ORDER BY name
-      `,
+      listTimezoneNames(tx),
+      readTenantTimezone(tx),
       avatarUrls(tx, [identity.actorId]),
     ]);
     return {
       credential: credentialRows[0] ?? null,
-      timezones: timezoneRows.map((r) => r.name),
+      timezones,
+      teamTimezone,
       avatarUrl: avatars.get(identity.actorId) ?? null,
     };
   });
@@ -101,7 +93,7 @@ export default async function ProfilePage() {
               form needs the halves and the preferences too — which live only
               on the row.
             */}
-            <ProfileForm preferences={preferences} timezones={timezones} />
+            <ProfileForm preferences={preferences} timezones={timezones} teamTimezone={teamTimezone} />
 
             <div className="border-t border-border pt-4">
               <div className="flex items-start gap-2">

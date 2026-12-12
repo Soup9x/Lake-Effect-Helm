@@ -47,8 +47,8 @@ function short(commit: string | null | undefined): string {
   return commit ? commit.slice(0, 7) : 'unknown';
 }
 
-// UTC, as elsewhere in Helm: rendered on the server and again in the browser,
-// and a locale-formatted time would differ between the two.
+// The reader's display zone, as elsewhere in Helm. Not a locale format: this is
+// rendered on the server and again in the browser, and those must agree.
 const when = formatDateTime;
 
 export function UpdatesCard({ initial }: { initial: UpdatesSnapshot }) {

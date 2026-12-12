@@ -9,6 +9,7 @@ import {
 import { installSessionResolver } from '@/lib/auth/bootstrap';
 import { SignedOut } from '@/components/signed-out';
 import { ThemeSync } from '@/components/theme-sync';
+import { DisplayZone } from '@/components/display-zone';
 import { readShellState } from '@/lib/ui/account-queries';
 import { redirect } from 'next/navigation';
 import { currentSessionIsField } from '@/lib/auth/field-server';
@@ -71,6 +72,7 @@ export default async function AppLayout({ children }: { children: ReactNode }) {
    */
   return (
     <>
+      <DisplayZone zone={identity.displayTimezone} />
       <ThemeSync accountTheme={preferences.theme} nonce={await cspNonce()} />
       <AppChrome
         identity={identity}
