@@ -37,7 +37,7 @@ export function ClientLifecycleCard({
         <CardTitle className="flex items-center gap-2">
           <HardDrive className="size-4 text-ink-faint" aria-hidden /> Device lifecycle
         </CardTitle>
-        <Link href={`${base}&issue=all`} className="text-xs text-brand hover:underline">
+        <Link href={`${base}&issue=all#devices`} className="text-xs text-brand hover:underline">
           All {counts.devices} device{counts.devices === 1 ? '' : 's'}
         </Link>
       </CardHeader>
@@ -50,7 +50,7 @@ export function ClientLifecycleCard({
           <ul className="flex flex-wrap gap-2">
             {visible.map((r) => (
               <li key={r.issue}>
-                <Link href={`${base}&issue=${r.issue}`}>
+                <Link href={`${base}&issue=${r.issue}#devices`}>
                   <Badge tone={r.tone} className="hover:brightness-95">
                     <span className="font-semibold tabular-nums">{r.value}</span> {r.label}
                   </Badge>

@@ -68,7 +68,24 @@ describe('every nested page', () => {
       .toBe(true);
   });
 
-  for (const page of pages.filter((p) => p.nested)) {
+  /**
+   * Pages that render nothing and only send the reader elsewhere: there is no
+   * heading for a trail to sit above. Named, so each is a statement.
+   */
+  const REDIRECT_ONLY = new Set([
+    // Folded into Global → Assets (narrowed to Configurations), 2026-12-12.
+    join(APP, 'global', 'configurations', 'page.tsx'),
+  ]);
+
+  it('...and a redirect-only page really only redirects', () => {
+    for (const path of REDIRECT_ONLY) {
+      const source = readFileSync(path, 'utf8');
+      expect(source).toMatch(/\bredirect\(/);
+      expect(source).not.toMatch(/<\/|\/>/); // no JSX
+    }
+  });
+
+  for (const page of pages.filter((p) => p.nested && !REDIRECT_ONLY.has(p.path))) {
     it(`passes a trail: ${page.path}`, () => {
       const source = readFileSync(page.path, 'utf8');
       expect(source).toMatch(/trail=\{/);
