@@ -36,6 +36,7 @@ import { Badge } from './ui/badge';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { Modal } from './ui/modal';
 import { apiFetch } from '@/lib/ui/api';
+import { formatDate } from '@/lib/ui/format';
 
 interface Override {
   permissionKey: string;
@@ -205,7 +206,7 @@ export function MemberPermissionsDialog({
                       <p className="mt-0.5 text-[11px] text-ink-faint">
                         {o.grantedBy ? `by ${o.grantedBy}` : 'by a removed account'}
                         {o.expiresAt
-                          ? ` · until ${new Date(o.expiresAt).toLocaleDateString()}`
+                          ? ` · until ${formatDate(o.expiresAt)}`
                           : ' · no expiry'}
                       </p>
                     </div>

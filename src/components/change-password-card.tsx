@@ -21,6 +21,7 @@ import { Card, CardContent, CardHeader, CardTitle } from './ui/card';
 import { FieldHint, Input, Label } from './ui/field';
 import { apiFetch } from '@/lib/ui/api';
 import { policyProblems } from '@/lib/ui/password-problems';
+import { formatDate } from '@/lib/ui/format';
 
 interface Props {
   /** True when the current password was issued by somebody else. */
@@ -99,7 +100,7 @@ export function ChangePasswordCard({ mustChange, passwordChangedAt }: Props) {
           </p>
         ) : (
           <p className="text-sm text-ink-muted">
-            Last changed {new Date(passwordChangedAt).toLocaleDateString()}. This is
+            Last changed {formatDate(passwordChangedAt)}. This is
             the password that gets you in when your identity provider cannot be
             reached.
           </p>

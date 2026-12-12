@@ -19,6 +19,7 @@ import { ArrowUpCircle, X } from 'lucide-react';
 import { apiFetch } from '@/lib/ui/api';
 import type { UpdateStatus } from '@/lib/updates/check';
 import { openRequest, type UpdateRequest } from '@/lib/updates/requests';
+import { formatDateTime } from '@/lib/ui/format';
 
 const DISMISSED_KEY = 'helm.update.dismissed';
 
@@ -76,7 +77,7 @@ export function UpdateBanner() {
           ) : (
             <>
               A Helm update is scheduled for{' '}
-              {new Date(pending.scheduledFor).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
+              {formatDateTime(pending.scheduledFor)}
             </>
           )}
         </span>

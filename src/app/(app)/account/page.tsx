@@ -7,7 +7,6 @@ import { sessionCookieName, sessionRef } from '@/lib/auth/session-cookie';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Badge } from '@/components/ui/badge';
-import { readMyPreferences } from '@/lib/ui/account-queries';
 import { readMyNotificationKinds } from '@/lib/email/preferences';
 import { NotificationPreferencesCard } from '@/components/notification-preferences';
 import { SessionList, type SessionRow } from '@/components/session-list';
@@ -89,8 +88,6 @@ export default async function AccountPage() {
     };
   });
 
-  const preferences = await readMyPreferences(identity);
-
   const rows: SessionRow[] = sessions.map((s) => ({
     ref: s.session_ref,
     createdAt: s.created_at.toISOString(),
@@ -134,7 +131,7 @@ export default async function AccountPage() {
               it and change your password — in that order, so the session cannot outlive
               the password it was created with.
             </p>
-            <SessionList sessions={rows} timezone={preferences.timezone} />
+            <SessionList sessions={rows} />
           </CardContent>
         </Card>
 

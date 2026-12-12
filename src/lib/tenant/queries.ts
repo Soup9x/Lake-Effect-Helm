@@ -24,6 +24,8 @@ export interface WorkerRow {
 export interface TenantSummary {
   name: string;
   slug: string;
+  /** Team default zone for showing dates (1580). */
+  timezone: string;
   /**
    * Mirrors the routes' `tenant:write` gate so a control is only offered to
    * somebody it would work for. Named for the GRANT rather than for one of its
@@ -52,7 +54,7 @@ export function listSystemWorkers(tx: HelmTx): Promise<WorkerRow[]> {
  */
 export async function readTenantSummary(tx: HelmTx, actorId: string): Promise<TenantSummary | null> {
   const [row] = await tx<TenantSummary[]>`
-    SELECT t.name, t.slug,
+    SELECT t.name, t.slug, t.timezone,
            EXISTS (SELECT 1 FROM membership m
                    JOIN role_permission rp ON rp.role_key = m.role_key
                    WHERE m.user_id = ${actorId}::uuid
@@ -60,4 +62,29 @@ export async function readTenantSummary(tx: HelmTx, actorId: string): Promise<Te
     FROM tenant t
   `;
   return row ?? null;
+}
+
+/**
+ * The zone names this server knows, for a time zone picker.
+ *
+ * From the database so a picker cannot offer a zone the triggers in 0630 and
+ * 1580 would refuse (a browser with newer tzdata otherwise could). Filtered to
+ * the Region/City shape, plus UTC itself: pg_timezone_names also carries legacy
+ * aliases, POSIX strings and abbreviations nobody means.
+ */
+export async function listTimezoneNames(tx: HelmTx): Promise<string[]> {
+  const rows = await tx<{ name: string }[]>`
+    SELECT name FROM pg_timezone_names
+    WHERE (name LIKE '%/%' AND name NOT LIKE 'posix/%' AND name NOT LIKE 'right/%'
+           AND name NOT LIKE 'Etc/%')
+       OR name = 'UTC'
+    ORDER BY name = 'UTC' DESC, name
+  `;
+  return rows.map((r) => r.name);
+}
+
+/** The current tenant's team default zone. */
+export async function readTenantTimezone(tx: HelmTx): Promise<string> {
+  const [row] = await tx<{ timezone: string }[]>`SELECT timezone FROM tenant`;
+  return row?.timezone ?? 'UTC';
 }
