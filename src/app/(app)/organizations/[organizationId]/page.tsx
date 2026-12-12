@@ -320,6 +320,8 @@ export default async function OrganizationPage({
                 expiredCount: health?.expired_count ?? 0,
                 criticalCount: health?.critical_count ?? 0,
                 warningCount: health?.warning_count ?? 0,
+                threatCount: health?.threat_count ?? 0,
+                quietDeviceCount: health?.quiet_device_count ?? 0,
                 reasons: health?.reasons ?? null,
               }}
             />

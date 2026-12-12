@@ -43,7 +43,7 @@ export interface MapClient {
   id: string;
   name: string;
   internal: boolean;
-  /** Red/amber/green from expirations (v_client_health). */
+  /** Red/amber/green from v_client_health (expirations, threats, quiet devices). */
   health: 'red' | 'amber' | 'green';
   /** The first few things expiring, for the hover card. */
   reasons: string[];

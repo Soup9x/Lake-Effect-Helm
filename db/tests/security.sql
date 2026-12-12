@@ -954,17 +954,19 @@ SELECT helm_test.check('health is one of exactly three values',
 SELECT helm_test.check('a green client has nothing to explain',
   NOT EXISTS (
     SELECT 1 FROM v_client_health
-    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0)));
+    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0
+                                OR threat_count > 0 OR quiet_device_count > 0)));
 -- The severity thresholds are helm.expiration_severity()'s, not a second copy.
 -- Asserted by agreement rather than by reading the view definition: if someone
 -- inlines their own CASE over days-remaining, these stop matching.
-SELECT helm_test.check('red means the expiration dashboard says expired or critical',
+-- 1550: an unresolved SentinelOne threat is the other way to be red.
+SELECT helm_test.check('red means expired/critical on the expiration dashboard, or a threat',
   NOT EXISTS (
     SELECT 1 FROM v_client_health h
-    WHERE (h.health = 'red') <> EXISTS (
+    WHERE (h.health = 'red') <> (h.threat_count > 0 OR EXISTS (
       SELECT 1 FROM v_expiration_dashboard e
       WHERE e.organization_id = h.organization_id
-        AND e.severity IN ('expired', 'critical'))));
+        AND e.severity IN ('expired', 'critical')))));
 SELECT helm_test.check('the hover text names at most three things',
   NOT EXISTS (SELECT 1 FROM v_client_health WHERE array_length(reasons, 1) > 3));
 ROLLBACK;
