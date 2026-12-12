@@ -9,7 +9,16 @@
  *      written, sealed, the manifest names what is in it, it opens again
  *      with the passphrase and not without, and retention prunes the old
  *      ones but never the newest.
+ *   4. CHANGING THEM NEEDS THE PASSWORD AGAIN (1520). A save that changes
+ *      something is refused with step_up_required until the person has
+ *      stepped up; a save that changes nothing is not.
+ *   5. A SET RESTORES INTO SOMETHING HELM CAN OPEN. The dump keeps owners
+ *      and grants, and the rehearsal restores it, opens a session in it as
+ *      the application role, and fails a dump without them — which every
+ *      set made before 1520 was.
  */
+import { execFile } from 'node:child_process';
+import { promisify } from 'node:util';
 import { mkdir, mkdtemp, readdir, readFile, utimes, writeFile } from 'node:fs/promises';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
@@ -20,7 +29,7 @@ import { withTenant } from '../../src/lib/db/client';
 import { connectPools, disconnectPools, IDS, resetDatabase, superuserSql } from './harness';
 import { GET as getSettings, PUT as putSettings } from '../../src/app/api/tenant/backups/route';
 import { POST as runRoute } from '../../src/app/api/tenant/backups/run/route';
-import { openSet, performBackup } from '../../src/lib/backups/runner';
+import { checkAccess, openSet, performBackup, performVerify, scratchDatabaseUrl } from '../../src/lib/backups/runner';
 import { setName } from '../../src/lib/backups/retention';
 
 vi.mock('next/headers', () => ({
@@ -40,6 +49,19 @@ const req = (method: string, url: string, payload?: unknown) =>
 async function read(response: Response): Promise<{ status: number; body: Record<string, unknown> }> {
   const raw = await response.text();
   return { status: response.status, body: raw ? (JSON.parse(raw) as Record<string, unknown>) : {} };
+}
+
+/** A verification row, as the step-up route would write it (tests/integration/step-up.test.ts covers that route). */
+async function stepUp(userId: string): Promise<void> {
+  const sql = superuserSql();
+  try {
+    await sql`
+      INSERT INTO step_up_verification (tenant_id, user_id, method, expires_at)
+      VALUES (${IDS.tenant1}::uuid, ${userId}::uuid, 'password', now() + interval '15 minutes')
+    `;
+  } finally {
+    await sql.end({ timeout: 5 });
+  }
 }
 
 beforeAll(async () => {
@@ -65,8 +87,27 @@ describe('the settings', () => {
       tx`SELECT count(*) FROM backup_setting`)).rejects.toThrow(/permission denied/);
   });
 
+  it('needs a fresh step-up to change anything, and not to save what is already there', async () => {
+    currentUser = ADMIN;
+    const before = await read(await getSettings(req('GET', '/api/tenant/backups')));
+    const refused = await read(await putSettings(req('PUT', '/api/tenant/backups', { keepCount: 1, keepDays: 1 })));
+    expect(refused.status).toBe(403);
+    expect((refused.body.error as { code: string; message: string })).toMatchObject({
+      code: 'step_up_required', message: 'Changing backup settings needs your password again.',
+    });
+    const after = await read(await getSettings(req('GET', '/api/tenant/backups')));
+    expect(after.body.settings).toEqual(before.body.settings);
+
+    // The form sends every field on every save; saving it unchanged is fine.
+    const { keepDays, keepCount, enabled } = before.body.settings as { keepDays: number; keepCount: number; enabled: boolean };
+    const same = await read(await putSettings(req('PUT', '/api/tenant/backups', { keepDays, keepCount, enabled })));
+    expect(same.status, JSON.stringify(same.body)).toBe(200);
+    expect(same.body.settings).toEqual(before.body.settings);
+  });
+
   it('saves a schedule, a destination and a retention, and refuses nonsense', async () => {
     currentUser = ADMIN;
+    await stepUp(IDS.admin1);
     const ok = await read(await putSettings(req('PUT', '/api/tenant/backups', {
       enabled: true, schedule: '30 3 * * 0', localSubdir: 'nightly', keepDays: 14, keepCount: 4, verifyWeekday: null,
     })));
@@ -163,6 +204,58 @@ describe('a run against the test cluster', () => {
     const dump = await readFile(join(opened, 'helm.dump'));
     // A custom-format dump starts with "PGDMP".
     expect(dump.subarray(0, 5).toString()).toBe('PGDMP');
-    await expect(openSet(out.location, await mkdtemp(join(tmpdir(), 'helm-wrong-')), 'wrong')).rejects.toThrow();
+    const wrongDir = await mkdtemp(join(tmpdir(), 'helm-wrong-'));
+    await expect(openSet(out.location, wrongDir, 'wrong')).rejects.toThrow();
+    // Nothing half-decrypted is left behind to be mistaken for a dump.
+    expect(await readdir(wrongDir)).toEqual([]);
   }, 120_000);
+
+  it('keeps owners and grants, so the rehearsal can open a session in the restore as the application role', async () => {
+    const dir = await mkdtemp(join(tmpdir(), 'helm-verify-'));
+    const passphrase = 'a passphrase long enough to pass';
+    const out = await performBackup({
+      databaseUrl: url(), passphrase, destination: { kind: 'local', localDir: dir },
+      volumes: {}, keepDays: 30, keepCount: 5,
+    });
+    expect(out.manifest.grants).toBe(true);
+
+    const lines: string[] = [];
+    const verify = await performVerify({
+      databaseUrl: url(), adminUrl: url(), passphrase, destination: { kind: 'local', localDir: dir },
+      volumes: {}, log: (line) => lines.push(line),
+    });
+    expect(verify.set).toBe(out.set);
+    expect(verify.access.ok, verify.access.detail).toBe(true);
+    expect(verify.access.detail).toMatch(/opened a session and read [1-9]\d* organisation/);
+    expect(verify.ok, JSON.stringify(verify.counts)).toBe(true);
+    expect(lines).toContain('checking Helm could use it');
+  }, 180_000);
+
+  it('fails a restore without grants, which is what every set made before 1520 was', async () => {
+    const run = promisify(execFile);
+    const work = await mkdtemp(join(tmpdir(), 'helm-noacl-'));
+    const dump = join(work, 'helm.dump');
+    await run('pg_dump', [url(), '-Fc', '--no-owner', '--no-acl', '-f', dump]);
+    const scratch = `helm_noacl_${Date.now()}`;
+    const su = superuserSql();
+    try {
+      await su.unsafe(`CREATE DATABASE "${scratch}"`);
+      await run('pg_restore', ['--exit-on-error', '-d', scratchDatabaseUrl(url(), scratch), dump]);
+      const access = await checkAccess(scratchDatabaseUrl(url(), scratch));
+      expect(access.ok).toBe(false);
+      expect(access.detail).toMatch(/no permissions for Helm's own roles/);
+    } finally {
+      await su.unsafe(`DROP DATABASE IF EXISTS "${scratch}" WITH (FORCE)`);
+      await su.end({ timeout: 5 });
+    }
+  }, 180_000);
+});
+
+describe('the scratch database address', () => {
+  it('swaps only the database name, whatever the password or the query string holds', () => {
+    expect(scratchDatabaseUrl('postgresql://postgres:pa%3Fss%2Fw@postgres:5432/helm', 'helm_verify_1'))
+      .toBe('postgresql://postgres:pa%3Fss%2Fw@postgres:5432/helm_verify_1');
+    expect(scratchDatabaseUrl('postgresql://postgres@localhost/helm?host=%2Frun%2Fpgt&port=5433', 'x'))
+      .toBe('postgresql://postgres@localhost/x?host=%2Frun%2Fpgt&port=5433');
+  });
 });

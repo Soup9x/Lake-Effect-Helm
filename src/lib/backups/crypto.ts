@@ -49,8 +49,28 @@ export async function encryptFile(source: string, target: string, passphrase: st
   return bytes + tag.length;
 }
 
-/** Decrypt `source` into `target`; throws when the passphrase or the bytes are wrong. */
+/**
+ * Decrypt `source` into `target`; throws when the passphrase or the bytes are
+ * wrong.
+ *
+ * GCM can only say the bytes are genuine once the last one is read, so the
+ * plaintext streams into `<target>.partial` and is renamed into place after
+ * the tag checks out. A wrong passphrase or a damaged archive leaves nothing
+ * behind that looks like a dump.
+ */
 export async function decryptFile(source: string, target: string, passphrase: string): Promise<void> {
+  const { rename, rm } = await import('node:fs/promises');
+  const partial = `${target}.partial`;
+  try {
+    await decryptInto(source, partial, passphrase);
+    await rename(partial, target);
+  } catch (error) {
+    await rm(partial, { force: true });
+    throw error;
+  }
+}
+
+async function decryptInto(source: string, target: string, passphrase: string): Promise<void> {
   const { stat, open } = await import('node:fs/promises');
   const size = (await stat(source)).size;
   const headerLength = MAGIC.length + 28;

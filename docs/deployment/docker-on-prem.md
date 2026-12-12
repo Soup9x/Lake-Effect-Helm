@@ -825,14 +825,18 @@ on a schedule, and records each run where Settings can show it.
   under `HELM_BACKUP_DIR`, or an S3-compatible bucket), retention (keep for N
   days, always keep the newest N), which volumes to include, and the weekday
   of the restore rehearsal. **Back up now** and **Verify now** queue a run.
+  Since `1520`, saving a change asks for the password (and authenticator
+  code) again: turning backups off, moving them or cutting retention is what
+  a stolen session would do first.
 * **What lives in `.env` instead:** `HELM_BACKUP_DIR` (the host directory the
   container writes to; point it at a second disk or a NAS) and, for an object
   store, `HELM_BACKUP_S3_ACCESS_KEY_ID` / `HELM_BACKUP_S3_SECRET_ACCESS_KEY`.
   The keys never pass through Settings.
 * **What a set contains:** `helm.dump.enc` (a `pg_dump -Fc` of the whole
-  database), one `<volume>.tar.gz.enc` per included volume (documents,
-  passphrases, anchors, Caddy CA), and a plaintext `manifest.json` naming each
-  file with its size and the SHA-256 of its contents before sealing. Every
+  database, with its owners and grants since `1520`), one
+  `<volume>.tar.gz.enc` per included volume (documents, passphrases, anchors,
+  Caddy CA), and a plaintext `manifest.json` naming each file with its size
+  and the SHA-256 of its contents before sealing. Every
   file is sealed with AES-256-GCM under a key derived (scrypt) from
   `deploy/secrets/backup.pass`, which `init-secrets.sh` generates.
 * **What it never contains:** the master key, `backup.pass` and `.env`. §7.1's
@@ -847,11 +851,21 @@ on a schedule, and records each run where Settings can show it.
 
   which leaves `helm.dump` and the volume archives in `opened/`, ready for
   §7.6. The passphrase file must be present; without it the archives are
-  noise, which is the point.
+  noise, which is the point. A wrong passphrase or a damaged file leaves
+  nothing behind in `opened/`.
+* **Sets made before `1520` restore without permissions.** Until then the
+  service dumped with `--no-owner --no-acl`, so a restore of one of those
+  sets has every row but none of the grants Helm's roles need, and Helm
+  fails on its first query (`permission denied for schema helm`). Their
+  `manifest.json` has no `"grants": true`. They are still complete; §7.6
+  step 3a says how to put the permissions back. Run **Back up now** once
+  after updating so the newest set has them.
 * **The restore rehearsal** restores the newest local set into a scratch
-  database on the same cluster, compares row counts of the main tables with
-  the live database, and records the result as a run. A rehearsal that fails
-  shows in Settings as a failed run with the counts.
+  database on the same cluster, opens a session in it as Helm's application
+  role and reads, compares row counts of the main tables with the live
+  database, and records the result as a run. A rehearsal that fails shows in
+  Settings as a failed run with the reason. A set made before `1520` fails
+  it, for the reason above.
 * **When it fails:** the run row carries the error, the Settings card turns
   amber once no backup has succeeded for two schedule intervals, and
   `docker compose logs backup` has the detail.
@@ -1014,6 +1028,18 @@ sudo chmod 0600 .env
 docker compose up -d --build postgres
 docker compose ps postgres          # wait for (healthy)
 
+# 3a. ONLY for a built-in set made before 1520 (its manifest.json has no
+#     "grants": true). Migrate the empty database once and keep its
+#     permissions, to put back after the restore. Do this with the Helm
+#     version the set was made with: its manifest's schemaVersion names the
+#     newest migration in it. If the checkout is newer, first
+#       git checkout "$(git log -1 --format=%H --diff-filter=A -- db/sql/<schemaVersion>)"
+#     and `git checkout main` again before step 6.
+docker compose run --rm migrate
+docker compose exec -T postgres sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" pg_dump -U postgres -d helm --schema-only' \
+  | grep -E '^(GRANT|REVOKE|ALTER DEFAULT PRIVILEGES) ' > /tmp/helm-grants.sql
+
 # 4. Restore into the database the init created.
 docker compose exec -T postgres sh -c \
   'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d postgres \
@@ -1022,6 +1048,11 @@ docker compose exec -T postgres sh -c \
 docker compose exec -T postgres sh -c \
   'PGPASSWORD="$POSTGRES_PASSWORD" pg_restore -U postgres -d helm --exit-on-error' \
   < /backup/helm/<STAMP>/helm.dump
+
+# 4a. ONLY if you made /tmp/helm-grants.sql in 3a: put the permissions back.
+docker compose exec -T postgres sh -c \
+  'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d helm -v ON_ERROR_STOP=1' \
+  < /tmp/helm-grants.sql
 
 # 5. Volumes.
 for vol in helm-documents helm-passphrases caddy-data helm-anchors; do
@@ -1056,6 +1087,14 @@ SELECT 'tenants='  || (SELECT count(*) FROM tenant)
     || ' users='   || (SELECT count(*) FROM app_user)
     || ' keys='    || (SELECT count(*) FROM tenant_data_key)
     || ' policies='|| (SELECT count(*) FROM pg_policies WHERE schemaname='public');"
+
+# The grants came back at all. MUST print t. A restore without them (a
+# built-in set from before 1520, without §7.6 step 3a) prints f, and Helm
+# fails on its first query with "permission denied for schema helm". The
+# check below cannot tell, because it only asks that two privileges are absent.
+docker compose exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d helm -tAc "$0"' "
+SELECT has_schema_privilege('helm_app','helm','USAGE')
+   AND has_table_privilege('helm_app','organization','SELECT');"
 
 # The privilege boundaries survived. Both MUST print false.
 docker compose exec -T postgres sh -c 'PGPASSWORD="$POSTGRES_PASSWORD" psql -U postgres -d helm -tAc "$0"' "
