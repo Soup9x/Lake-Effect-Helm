@@ -89,7 +89,10 @@ sudo ./deploy/setup.sh --yes \
 
 With `--yes`, anything optional that is not supplied takes its default: the
 detected LAN address, no hostname (`--host none`), ports 443 and 80, nothing in
-front (`--edge direct`), published to the LAN. Helm by IP alone, then behind a
+front (`--edge direct`), published to the LAN. Updates from Administration →
+Updates stay off on an unattended first install, because they need a service
+that runs as root; run the script once without `--yes` to turn them on. A later
+`--yes` run keeps whatever `.env` already says. Helm by IP alone, then behind a
 Cloudflare Tunnel whose connector runs on the same host:
 
 ```bash

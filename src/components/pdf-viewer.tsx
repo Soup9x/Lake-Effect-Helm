@@ -20,6 +20,11 @@
  *
  * Pages are drawn when they come near the screen and let go when they leave
  * it, so a 300-page manual costs a few canvases, not 300.
+ *
+ * The first page shows as soon as the file opens: every page starts at page
+ * 1's size, and the real sizes follow a few at a time. Asking for all 300
+ * sizes first, one after another, was 300 round trips to the worker before
+ * anything appeared. Most PDFs have one page size, so usually nothing moves.
  */
 
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState, type CSSProperties, type FormEvent } from 'react';
@@ -48,6 +53,9 @@ const GUTTER = 16;
  * so a page at a high zoom is drawn at a lower pixel ratio instead.
  */
 const MAX_CANVAS_PIXELS = 12_000_000;
+
+/** Page sizes asked for at once after the first page is showing. */
+const SIZE_BATCH = 8;
 
 export function PdfViewer({ src, filename, downloadHref }: { src: string; filename: string; downloadHref: string }) {
   const [state, setState] = useState<State>({ kind: 'loading', note: 'Fetching the file…' });
@@ -93,15 +101,32 @@ export function PdfViewer({ src, filename, downloadHref }: { src: string; filena
           });
         };
         const doc = await task.promise;
-        // Every page's size up front, so the scrollbar is right before a page is drawn.
-        const sizes: PageSize[] = [];
-        for (let n = 1; n <= doc.numPages; n++) {
-          const page = await doc.getPage(n);
-          const { width, height } = page.getViewport({ scale: 1 });
-          sizes.push({ width, height });
-        }
+        const first = (await doc.getPage(1)).getViewport({ scale: 1 });
         if (cancelled) return;
+        let sizes: PageSize[] = Array.from({ length: doc.numPages }, () => ({ width: first.width, height: first.height }));
         setState({ kind: 'ready', doc, sizes });
+
+        // Then each page's own size, so the scrollbar is right for a document
+        // whose pages differ. A page that fails here is drawn at the estimate.
+        for (let start = 2; start <= doc.numPages; start += SIZE_BATCH) {
+          const numbers = Array.from({ length: Math.min(SIZE_BATCH, doc.numPages - start + 1) }, (_, i) => start + i);
+          const found = await Promise.all(numbers.map((n) => doc.getPage(n)
+            .then((page) => page.getViewport({ scale: 1 }), () => null)));
+          if (cancelled) return;
+          const next = [...sizes];
+          let changed = false;
+          found.forEach((viewport, i) => {
+            const index = numbers[i]! - 1;
+            if (viewport && (viewport.width !== sizes[index]!.width || viewport.height !== sizes[index]!.height)) {
+              next[index] = { width: viewport.width, height: viewport.height };
+              changed = true;
+            }
+          });
+          if (changed) {
+            sizes = next;
+            setState((now) => (now.kind === 'ready' && now.doc === doc ? { ...now, sizes: next } : now));
+          }
+        }
       } catch (cause) {
         if (cancelled) return;
         const name = cause instanceof Error ? cause.name : '';

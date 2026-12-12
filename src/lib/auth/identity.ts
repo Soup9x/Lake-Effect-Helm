@@ -231,7 +231,10 @@ export function clientIp(request: { headers: Headers }): string | undefined {
     });
     const parts = forwarded.split(',').map((p) => p.trim()).filter(Boolean);
     const index = parts.length - hops;
-    const candidate = index >= 0 ? parts[index] : parts[0];
+    // Fewer entries than trusted hops means the request skipped part of the
+    // chain. The rightmost entry is the one the nearest proxy wrote; the
+    // leftmost may be whatever the caller sent.
+    const candidate = index >= 0 ? parts[index] : parts[parts.length - 1];
     // An address or nothing: whatever is returned is cast to inet when the
     // session context is set, and a value that is not one fails the request.
     if (candidate && isIP(candidate)) return candidate;

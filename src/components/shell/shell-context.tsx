@@ -81,7 +81,7 @@ export function ShellProvider({ children }: { children: ReactNode }) {
     [sidebarCollapsed, toggleSidebar, setSidebarCollapsed, drawerOpen],
   );
 
-  return <ShellContext.Provider value={value}>{children}</ShellContext.Provider>;
+  return <ShellContext value={value}>{children}</ShellContext>;
 }
 
 export function useShell(): ShellState {
