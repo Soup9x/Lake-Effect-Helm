@@ -29,7 +29,7 @@ import { withTenant } from '../../src/lib/db/client';
 import { connectPools, disconnectPools, IDS, resetDatabase, superuserSql } from './harness';
 import { GET as getSettings, PUT as putSettings } from '../../src/app/api/tenant/backups/route';
 import { POST as runRoute } from '../../src/app/api/tenant/backups/run/route';
-import { checkAccess, openSet, performBackup, performVerify, scratchDatabaseUrl } from '../../src/lib/backups/runner';
+import { checkAccess, openSet, performBackup, performVerify, restoreDump, scratchDatabaseUrl } from '../../src/lib/backups/runner';
 import { setName } from '../../src/lib/backups/retention';
 
 vi.mock('next/headers', () => ({
@@ -240,10 +240,15 @@ describe('a run against the test cluster', () => {
     const su = superuserSql();
     try {
       await su.unsafe(`CREATE DATABASE "${scratch}"`);
-      await run('pg_restore', ['--exit-on-error', '-d', scratchDatabaseUrl(url(), scratch), dump]);
+      await restoreDump(scratchDatabaseUrl(url(), scratch), dump);
       const access = await checkAccess(scratchDatabaseUrl(url(), scratch));
       expect(access.ok).toBe(false);
       expect(access.detail).toMatch(/no permissions for Helm's own roles/);
+
+      // The restore helper forgives a newer client's SET transaction_timeout
+      // on a 16 server (CI's client is 18) and nothing else.
+      await expect(restoreDump(scratchDatabaseUrl(url(), `${scratch}_missing`), dump))
+        .rejects.toThrow(/does not exist/);
     } finally {
       await su.unsafe(`DROP DATABASE IF EXISTS "${scratch}" WITH (FORCE)`);
       await su.end({ timeout: 5 });

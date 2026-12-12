@@ -69,6 +69,30 @@ export interface RunOutcome {
   pruned: string[];
 }
 
+/**
+ * pg_restore a dump into a (scratch) database, failing on any real error.
+ *
+ * Not `--exit-on-error`, for one reason: pg_restore 17 and later start every
+ * connection with `SET transaction_timeout = 0`, which a PostgreSQL 16 server
+ * rejects as an unknown setting. The backup image carries a 17 or 18 client
+ * once Alpine stops shipping 16 (see the Dockerfile), so with
+ * `--exit-on-error` every rehearsal against the bundled 16 server stopped on
+ * that line before restoring anything. The setting only lifts a timeout and
+ * the restore is unaffected without it, so that error, and only that one, is
+ * tolerated. Any other error still fails, with pg_restore's own words.
+ */
+export async function restoreDump(databaseUrl: string, dumpPath: string): Promise<void> {
+  try {
+    await run('pg_restore', ['-d', databaseUrl, dumpPath], {});
+  } catch (error) {
+    const message = error instanceof Error ? error.message : String(error);
+    const errors = message.split('\n').filter((line) => /pg_restore: error:/.test(line));
+    const onlyTheTimeoutSetting = errors.length > 0
+      && errors.every((line) => line.includes('unrecognized configuration parameter "transaction_timeout"'));
+    if (!onlyTheTimeoutSetting) throw error;
+  }
+}
+
 function run(cmd: string, args: string[], env: Record<string, string>, options: { stdoutTo?: string; input?: string } = {}): Promise<string> {
   return new Promise((resolvePromise, reject) => {
     const child = spawn(cmd, args, { env: { ...process.env, ...env }, stdio: ['pipe', 'pipe', 'pipe'] });
@@ -357,9 +381,9 @@ export async function performVerify(o: Omit<RunOptions, 'keepDays' | 'keepCount'
     log(`restoring into ${scratch}`);
     await run('psql', [o.adminUrl, '-v', 'ON_ERROR_STOP=1', '-c', `CREATE DATABASE "${scratch}"`], {});
     const scratchUrl = scratchDatabaseUrl(o.adminUrl, scratch);
-    // Exactly as the restore guide does it (§7.6): owners and grants come
-    // back with the data, because the roles exist on this cluster.
-    await run('pg_restore', ['--exit-on-error', '-d', scratchUrl, join(work, 'helm.dump')], {});
+    // As the restore guide does it (§7.6): owners and grants come back with
+    // the data, because the roles exist on this cluster.
+    await restoreDump(scratchUrl, join(work, 'helm.dump'));
 
     log('checking Helm could use it');
     const access = await checkAccess(scratchUrl);
