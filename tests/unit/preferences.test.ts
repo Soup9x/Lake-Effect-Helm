@@ -145,32 +145,28 @@ describe('the account theme script', () => {
 });
 
 /**
- * UTC, and a local companion only where the reader is the subject.
+ * A timestamp in a named zone (formatDateTimeLocal) and in the reader's
+ * display zone (formatDateTime with nothing passed).
  *
- * THE UTC RULE IS NOT BEING RELAXED and these tests are what says so. A shared
- * fact — an expiry date read by a technician in Buffalo, a client in Toronto
- * and an auditor somewhere else — stays unconverted, because "expires
- * 2026-03-01" meaning three different instants is how a certificate lapses on
- * a Sunday. formatDate and formatDateTime are untouched; this is a third
- * function for the case format.ts's own header already names.
+ * Every time carries its zone's short name, so a reader never has to guess
+ * whose clock a time is on. That is what keeps "expires 2026-03-01" meaning
+ * one thing now that Helm no longer shows everything in UTC.
  */
-describe('a timestamp with the reader"s own zone beside it', () => {
+describe('a timestamp in a chosen zone', () => {
   const instant = '2026-03-01T14:30:00.000Z';
 
   it('is plain UTC when there is no preference', async () => {
     const { formatDateTime, formatDateTimeLocal } = await import('../../src/lib/ui/format');
     expect(formatDateTimeLocal(instant, null)).toBe(formatDateTime(instant));
+    expect(formatDateTime(instant)).toBe('2026-03-01 14:30 UTC');
   });
 
-  it('keeps the UTC half verbatim and appends the local one', async () => {
-    const { formatDateTime, formatDateTimeLocal } = await import('../../src/lib/ui/format');
-    const rendered = formatDateTimeLocal(instant, 'America/New_York');
-    // The UTC reading is still there in full — a reader comparing two rows
-    // must not have to know which one was converted.
-    expect(rendered.startsWith(formatDateTime(instant))).toBe(true);
+  it('converts to the zone and names it', async () => {
+    const { formatDateTimeLocal } = await import('../../src/lib/ui/format');
     // 14:30 UTC on 1 March is 09:30 in New York (EST, before the DST change).
-    expect(rendered).toContain('09:30');
-    expect(rendered).toContain('New York');
+    expect(formatDateTimeLocal(instant, 'America/New_York')).toBe('2026-03-01 09:30 EST');
+    // And EDT after it.
+    expect(formatDateTimeLocal('2026-07-01T14:30:00Z', 'America/New_York')).toBe('2026-07-01 10:30 EDT');
   });
 
   it('converts, rather than relabelling', async () => {

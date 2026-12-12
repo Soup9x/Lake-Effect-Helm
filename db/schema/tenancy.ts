@@ -19,6 +19,8 @@ export const tenant = pgTable('tenant', {
   status: tenantStatus('status').notNull().default('active'),
   primaryDomain: citext('primary_domain'),
   settings: jsonb('settings').notNull().default({}),
+  /** Team default zone for showing dates (1580). app_user.timezone wins when set. */
+  timezone: text('timezone').notNull().default('America/New_York'),
   createdAt: tstz('created_at').notNull().defaultNow(),
   updatedAt: tstz('updated_at').notNull().defaultNow(),
 });

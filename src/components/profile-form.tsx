@@ -42,9 +42,12 @@ export function ProfileForm({
   preferences,
   /** IANA zone names the server knows, so the picker cannot offer one the database refuses. */
   timezones,
+  /** The team default (Administration → General), used when this is left empty. */
+  teamTimezone,
 }: {
   preferences: AccountPreferences;
   timezones: string[];
+  teamTimezone: string;
 }) {
   const router = useRouter();
   const [firstName, setFirstName] = useState(preferences.firstName ?? '');
@@ -155,7 +158,7 @@ export function ProfileForm({
           onChange={(e) => touched(() => setTimezone(e.target.value))()}
           aria-describedby="timezone-hint"
         >
-          <option value="">No preference</option>
+          <option value="">Team default ({teamTimezone.replace(/_/g, ' ')})</option>
           {timezones.map((zone) => (
             <option key={zone} value={zone}>
               {zone.replace(/_/g, ' ')}
@@ -163,9 +166,9 @@ export function ProfileForm({
           ))}
         </Select>
         <FieldHint id="timezone-hint">
-          Dates and times are shown in UTC with the suffix, so a certificate&rsquo;s expiry means
-          one instant to everybody who reads it. Your zone is used where Helm shows your own local
-          time beside it.
+          Every date and time in Helm is shown in this zone, with its short name (for example EST)
+          beside each time so nobody has to guess whose clock it is. Leave it on the team default
+          to follow whatever an administrator sets under Administration &rarr; General.
         </FieldHint>
       </div>
 

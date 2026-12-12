@@ -6,7 +6,7 @@ import { Loader2, Monitor } from 'lucide-react';
 import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from './ui/table';
-import { formatDateTimeLocal } from '@/lib/ui/format';
+import { formatDateTime } from '@/lib/ui/format';
 import { apiFetch } from '@/lib/ui/api';
 import { sessionMethod, type SessionMethod } from '@/lib/ui/session-method';
 
@@ -36,18 +36,8 @@ export interface SessionRow {
  */
 export function SessionList({
   sessions,
-  /**
-   * The reader's own zone, or null for "UTC only".
-   *
-   * These timestamps are the one case on this page where a person's own local
-   * time is the point rather than an ambiguity: "you signed in at 14:30 UTC"
-   * is hard to recognise as yours. Shared facts — an expiry, an audit row —
-   * stay UTC-suffixed; see formatDateTimeLocal's header.
-   */
-  timezone,
 }: {
   sessions: SessionRow[];
-  timezone: string | null;
 }) {
   const router = useRouter();
   const [busy, setBusy] = useState<string | null>(null);
@@ -86,7 +76,7 @@ export function SessionList({
           {sessions.map((session) => (
             <TableRow key={session.ref}>
               <TableCell className="text-ink-muted">
-                {formatDateTimeLocal(session.createdAt, timezone)}
+                {formatDateTime(session.createdAt)}
                 {session.current && (
                   <Badge tone="ok" className="ml-2">
                     This device
@@ -107,7 +97,7 @@ export function SessionList({
                 )}
               </TableCell>
               <TableCell className="text-xs text-ink-muted">
-                {formatDateTimeLocal(session.expires, timezone)}
+                {formatDateTime(session.expires)}
               </TableCell>
               <TableCell className="text-right">
                 {!session.current && (

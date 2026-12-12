@@ -15,7 +15,7 @@ import { Button } from '@/components/ui/button';
 import { FieldHint, Input, Label } from '@/components/ui/field';
 import { Modal } from '@/components/ui/modal';
 import { apiFetch } from '@/lib/ui/api';
-import { fromDateTimeLocalInput, toDateTimeLocalInput } from '@/lib/ui/format';
+import { formatDateTime, fromDateTimeLocalInput, toDateTimeLocalInput } from '@/lib/ui/format';
 import type { UpdateRequest, UpdateRequestStatus } from '@/lib/updates/requests';
 import { ReauthFields, reauthCredentials, ticketSurvives, useReauthOptions } from '@/components/sso-confirm';
 
@@ -30,16 +30,12 @@ const STATUS_BADGE: Record<UpdateRequestStatus, { text: string; tone: BadgeTone 
 const short = (commit: string | null) => (commit ? commit.slice(0, 7) : '?');
 
 /**
- * In the viewer's own time zone, because that is the zone the schedule was
- * picked in. The server renders it in its own, so the first paint can differ
- * from the browser's by the offset; the browser's wins.
+ * In the reader's display zone, which is also the zone the schedule picker
+ * reads its wall clock in (toDateTimeLocalInput), so what was picked is what
+ * is shown.
  */
 export function LocalTime({ iso }: { iso: string }) {
-  return (
-    <time dateTime={iso} suppressHydrationWarning>
-      {new Date(iso).toLocaleString(undefined, { dateStyle: 'medium', timeStyle: 'short' })}
-    </time>
-  );
+  return <time dateTime={iso}>{formatDateTime(iso)}</time>;
 }
 
 /** "Update now" and "Schedule…", each behind the password. */
@@ -69,11 +65,11 @@ export function InstallButtons({
     setWantsCode(false);
     setError(null);
     if (next === 'later' && !when) {
-      // Tonight at 2am, local time: the usual quiet hour.
-      const d = new Date();
-      d.setDate(d.getDate() + (d.getHours() >= 2 ? 1 : 0));
-      d.setHours(2, 0, 0, 0);
-      setWhen(toDateTimeLocalInput(d));
+      // Tonight at 2am in the reader's display zone: the usual quiet hour.
+      const now = toDateTimeLocalInput(new Date());
+      const day = new Date(`${now.slice(0, 10)}T00:00:00Z`);
+      if (Number(now.slice(11, 13)) >= 2) day.setUTCDate(day.getUTCDate() + 1);
+      setWhen(`${day.toISOString().slice(0, 10)}T02:00`);
     }
   };
 

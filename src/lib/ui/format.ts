@@ -1,61 +1,100 @@
 /**
  * Presentation helpers.
  *
- * All dates render in UTC with an explicit suffix. A documentation platform is
- * read by a technician in Buffalo, a client in Toronto and an auditor wherever
- * they are, and "expires 2026-03-01" meaning three different instants is how a
- * certificate lapses on a Sunday. Where local time matters the UI says both.
+ * DATES ARE SHOWN IN THE READER'S ZONE, AND ALWAYS SAY WHICH ONE. Helm used to
+ * render everything in UTC so that "expires 2026-03-01" meant one instant to a
+ * technician in Buffalo, a client in Toronto and an auditor wherever they are.
+ * That ambiguity is still the thing to avoid, and the zone's abbreviation on
+ * every time (EST, EDT, UTC) is what avoids it now: a time is never shown
+ * without saying whose clock it is on.
+ *
+ * Which zone: the person's own (Personal → Profile), else the team default
+ * (Administration → General, America/New_York unless changed), else UTC. See
+ * display-zone.ts for how that reaches these functions without an argument.
+ *
+ * CALENDAR DATES ARE NOT CONVERTED. An expiry, a warranty end or a renewal is
+ * a `date` column: a day, not an instant. postgres.js hands those back as a
+ * Date at midnight UTC, and converting that to Eastern would show the day
+ * before. So a 'YYYY-MM-DD' string, or a Date at exactly midnight UTC, is
+ * printed as the day it names. A real timestamp landing on midnight UTC to the
+ * millisecond prints as that UTC day, which is the old behaviour and at most
+ * one day early for a moment no person picked.
  */
-export function formatDate(value: Date | string | null | undefined): string {
-  if (!value) return '—';
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : date.toISOString().slice(0, 10);
+import { getDisplayZone, isKnownZone } from './display-zone';
+
+const DATE_ONLY = /^\d{4}-\d{2}-\d{2}$/;
+
+function toDate(value: Date | string): Date {
+  return value instanceof Date ? value : new Date(value);
 }
 
-export function formatDateTime(value: Date | string | null | undefined): string {
+function isCalendarDate(value: Date | string, date: Date): boolean {
+  if (typeof value === 'string' && DATE_ONLY.test(value)) return true;
+  return date.getUTCHours() === 0 && date.getUTCMinutes() === 0
+    && date.getUTCSeconds() === 0 && date.getUTCMilliseconds() === 0;
+}
+
+interface WallClock {
+  year: string; month: string; day: string; hour: string; minute: string; abbr: string;
+}
+
+/** The wall clock in `zone`, by parts, so the output shape never depends on a locale. */
+function wallClock(date: Date, zone: string): WallClock {
+  const parts = new Intl.DateTimeFormat('en-US', {
+    timeZone: zone,
+    year: 'numeric', month: '2-digit', day: '2-digit',
+    hour: '2-digit', minute: '2-digit', hourCycle: 'h23',
+    timeZoneName: 'short',
+  }).formatToParts(date);
+  const get = (type: Intl.DateTimeFormatPartTypes) => parts.find((p) => p.type === type)?.value ?? '';
+  return {
+    year: get('year'), month: get('month'), day: get('day'),
+    hour: get('hour') === '24' ? '00' : get('hour'), minute: get('minute'),
+    abbr: get('timeZoneName'),
+  };
+}
+
+/** The zone to use: an explicit one if this runtime knows it, else the reader's. */
+function zoneFor(explicit?: string | null): string | null {
+  if (explicit !== undefined) return isKnownZone(explicit) ? explicit : null;
+  return getDisplayZone();
+}
+
+export function formatDate(value: Date | string | null | undefined, zone?: string | null): string {
   if (!value) return '—';
-  const date = value instanceof Date ? value : new Date(value);
-  return Number.isNaN(date.getTime()) ? '—' : `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const z = zoneFor(zone);
+  if (!z || isCalendarDate(value, date)) return date.toISOString().slice(0, 10);
+  const w = wallClock(date, z);
+  return `${w.year}-${w.month}-${w.day}`;
+}
+
+export function formatDateTime(value: Date | string | null | undefined, zone?: string | null): string {
+  if (!value) return '—';
+  const date = toDate(value);
+  if (Number.isNaN(date.getTime())) return '—';
+  const z = zoneFor(zone);
+  if (!z) return `${date.toISOString().slice(0, 16).replace('T', ' ')} UTC`;
+  const w = wallClock(date, z);
+  return `${w.year}-${w.month}-${w.day} ${w.hour}:${w.minute} ${w.abbr}`;
 }
 
 /**
- * UTC, and the reader's own local time beside it.
- *
- * THE UTC RULE ABOVE IS NOT BEING RELAXED. "expires 2026-03-01" meaning three
- * different instants is how a certificate lapses on a Sunday, so a SHARED fact
- * — an expiry, a rotation due date, an audit timestamp read by whoever
- * investigates — stays UTC-suffixed and unconverted.
- *
- * This is for the other case, the one that header already names when it says
- * "where local time matters the UI says both": a timestamp about the READER
- * themselves. "You signed in at 14:30 UTC" is worse than useless to somebody
- * in Toronto trying to recognise their own session; it is the one place a
- * person's own zone is the point rather than an ambiguity.
- *
- * `zone` null, or a zone this runtime does not know, falls back to plain UTC
- * rather than throwing. Intl raises a RangeError on an unknown time zone, and a
- * preference must never be why a page fails to render — the database refuses an
- * unknown zone on write (0630), so this is the second lock.
+ * A timestamp in a named zone, whatever the reader's is. Kept for callers that
+ * have a zone of their own to show; `null` or an unknown zone is plain UTC.
  */
 export function formatDateTimeLocal(
   value: Date | string | null | undefined,
   zone: string | null,
 ): string {
-  const utc = formatDateTime(value);
-  if (!zone || utc === '—') return utc;
+  return formatDateTime(value, zone);
+}
 
-  const date = value instanceof Date ? value : new Date(value as string);
-  try {
-    const local = new Intl.DateTimeFormat('en-CA', {
-      timeZone: zone,
-      year: 'numeric', month: '2-digit', day: '2-digit',
-      hour: '2-digit', minute: '2-digit', hour12: false,
-    }).format(date);
-    // en-CA gives YYYY-MM-DD, so this reads the same way as the UTC half.
-    return `${utc} · ${local.replace(',', '')} ${zone.split('/').pop()?.replace(/_/g, ' ') ?? zone}`;
-  } catch {
-    return utc;
-  }
+/** The short name of the zone dates are shown in right now ("EST", "UTC"). */
+export function displayZoneAbbreviation(at: Date = new Date()): string {
+  const z = getDisplayZone();
+  return z ? wallClock(at, z).abbr : 'UTC';
 }
 
 /** "in 12 days" / "6 days ago". Day granularity: these are expiry dates. */
@@ -110,22 +149,45 @@ export function toDateTimeLocalInput(value: Date | string | null | undefined): s
   if (value === null || value === undefined || value === '') return '';
   const date = value instanceof Date ? value : new Date(value);
   if (Number.isNaN(date.getTime())) return '';
+  // The reader's display zone when there is one, so the field agrees with the
+  // times printed beside it; otherwise the browser's own clock, as before.
+  const zone = getDisplayZone();
+  if (zone) {
+    const w = wallClock(date, zone);
+    return `${w.year}-${w.month}-${w.day}T${w.hour}:${w.minute}`;
+  }
   const pad = (n: number) => String(n).padStart(2, '0');
   return `${date.getFullYear()}-${pad(date.getMonth() + 1)}-${pad(date.getDate())}`
     + `T${pad(date.getHours())}:${pad(date.getMinutes())}`;
 }
 
+/** Minutes `zone` is ahead of UTC at `instant` (negative west of Greenwich). */
+function zoneOffsetMinutes(instant: number, zone: string): number {
+  const w = wallClock(new Date(instant), zone);
+  const asUtc = Date.UTC(+w.year, +w.month - 1, +w.day, +w.hour, +w.minute);
+  return Math.round((asUtc - Math.floor(instant / 60000) * 60000) / 60000);
+}
+
 /**
  * The same conversion back: a datetime-local value to an ISO instant.
  *
- * `new Date('2026-10-20T17:00')` reads a zoneless string as local time, which
- * is what the input meant, so toISOString() is the whole conversion. It is a
- * function rather than an inline expression so that it sits beside its inverse
- * and the pair can be tested as a round trip — which is the property that
- * matters and the one neither half can establish alone.
+ * With a display zone the wall clock is read in THAT zone: guess the instant
+ * as if it were UTC, subtract the zone's offset there, and check the offset
+ * once more at the answer, which settles the days a clock changes. Without
+ * one, `new Date('2026-10-20T17:00')` reads a zoneless string as browser-local
+ * time, which is what the input meant. It sits beside its inverse so the pair
+ * can be tested as a round trip.
  */
 export function fromDateTimeLocalInput(value: string): string | null {
   if (value === '') return null;
+  const zone = getDisplayZone();
+  const m = /^(\d{4})-(\d{2})-(\d{2})T(\d{2}):(\d{2})/.exec(value);
+  if (zone && m) {
+    const guess = Date.UTC(+m[1]!, +m[2]! - 1, +m[3]!, +m[4]!, +m[5]!);
+    let instant = guess - zoneOffsetMinutes(guess, zone) * 60000;
+    instant = guess - zoneOffsetMinutes(instant, zone) * 60000;
+    return new Date(instant).toISOString();
+  }
   const date = new Date(value);
   return Number.isNaN(date.getTime()) ? null : date.toISOString();
 }

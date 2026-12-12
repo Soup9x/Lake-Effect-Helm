@@ -19,6 +19,7 @@ import { cookies } from 'next/headers';
 import { withoutTenantContext } from '../db/client';
 import { installSessionResolver } from './bootstrap';
 import { getSessionUser } from './session';
+import { setRequestDisplayZone } from '../ui/display-zone';
 
 export const TENANT_COOKIE = 'helm_tenant';
 
@@ -40,6 +41,12 @@ export interface ServerIdentity {
   roleKey: string;
   /** Every tenant this user may switch to. Drives the client switcher. */
   memberships: TenantMembership[];
+  /**
+   * The zone dates are shown in: the person's own choice, else the active
+   * tenant's team default (1580). Already applied to this render's
+   * formatDate/formatDateTime; the layout hands it to client components.
+   */
+  displayTimezone: string;
 }
 
 export class NotAuthenticatedError extends Error {
@@ -62,6 +69,7 @@ interface MembershipRow {
   role_key: string;
   role_name: string;
   org_scope_all: boolean;
+  display_timezone: string;
 }
 
 /**
@@ -96,7 +104,7 @@ export async function getServerIdentity(): Promise<ServerIdentity> {
   // (0830 gives app_role RLS) and their holders would match no membership.
   const rows = await withoutTenantContext(
     (tx) => tx<MembershipRow[]>`
-      SELECT m.tenant_id, m.tenant_name, m.role_key, m.role_name, m.org_scope_all
+      SELECT m.tenant_id, m.tenant_name, m.role_key, m.role_name, m.org_scope_all, m.display_timezone
       FROM helm.memberships_for_user(${user.id}::uuid) m
       ORDER BY m.tenant_name
     `,
@@ -119,6 +127,11 @@ export async function getServerIdentity(): Promise<ServerIdentity> {
   // surfacing; in a browser it is a person whose access changed.
   const active =
     memberships.find((m) => m.tenantId === requested) ?? memberships[0]!;
+  const displayTimezone =
+    rows.find((r) => r.tenant_id === active.tenantId)?.display_timezone ?? 'UTC';
+  // Every page calls this before it reads anything to render, so the zone is
+  // in place before the first date is formatted. See lib/ui/display-zone.ts.
+  setRequestDisplayZone(displayTimezone);
 
   return {
     actorId: user.id,
@@ -129,6 +142,7 @@ export async function getServerIdentity(): Promise<ServerIdentity> {
     tenantName: active.tenantName,
     roleKey: active.roleKey,
     memberships,
+    displayTimezone,
   };
 }
 

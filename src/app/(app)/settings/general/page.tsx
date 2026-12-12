@@ -3,7 +3,7 @@ import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { PageBody, PageHeader } from '@/components/app-shell';
 import { AdminNav } from '@/components/admin-nav';
 import Link from 'next/link';
-import { Activity, Boxes, Building, PanelLeft, ShieldCheck } from 'lucide-react';
+import { Activity, Boxes, Building, Clock, PanelLeft, ShieldCheck } from 'lucide-react';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
 import { Button } from '@/components/ui/button';
 import { InlineRename } from '@/components/inline-rename';
@@ -12,7 +12,9 @@ import { HealthWindowForm } from '@/components/health-window-form';
 import { readHealthSetting } from '@/lib/health/queries';
 import { readTenantSidebarDefault } from '@/lib/nav/sidebar-queries';
 import { ORG_CATEGORIES } from '@/lib/nav/org-categories';
-import { readTenantSummary } from '@/lib/tenant/queries';
+import { listTimezoneNames, readTenantSummary } from '@/lib/tenant/queries';
+import { TeamTimezoneForm } from '@/components/team-timezone-form';
+import { formatDateTime } from '@/lib/ui/format';
 
 /**
  * Administration → General (the MSP's name, the default sidebar, what counts
@@ -22,13 +24,14 @@ export default async function GeneralSettingsPage() {
   const identity = await getServerIdentity();
 
   const {
-    tenant, flexibleTypeCount, sidebarDefault, sidebarDefaultSet, healthWindow,
+    tenant, flexibleTypeCount, sidebarDefault, sidebarDefaultSet, healthWindow, timezones,
   } = await withTenant(actorOf(identity), async (tx) => {
-    const [tenant, flexibleTypeRows, sidebarDefaultRow, healthWindow] = await Promise.all([
+    const [tenant, flexibleTypeRows, sidebarDefaultRow, healthWindow, timezones] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
       tx<{ n: number }[]>`SELECT count(*)::int AS n FROM flexible_asset_type`,
       readTenantSidebarDefault(tx),
       readHealthSetting(tx),
+      listTimezoneNames(tx),
     ]);
     return {
       tenant,
@@ -36,6 +39,7 @@ export default async function GeneralSettingsPage() {
       sidebarDefault: sidebarDefaultRow.categories,
       sidebarDefaultSet: sidebarDefaultRow.set,
       healthWindow,
+      timezones,
     };
   });
 
@@ -43,7 +47,7 @@ export default async function GeneralSettingsPage() {
     <>
       <PageHeader
         title="General"
-        description="This MSP, the default sidebar, documentation health and custom documentation types."
+        description="This MSP, its time zone, the default sidebar, documentation health and custom documentation types."
         trail={[{ label: 'Administration', href: '/settings' }]}
       />
       <PageBody>
@@ -79,6 +83,31 @@ export default async function GeneralSettingsPage() {
                   <div className="text-xs text-ink-faint">{tenant.slug}</div>
                 </div>
               )}
+            </CardContent>
+          </Card>
+        )}
+
+        {tenant && (
+          <Card>
+            <CardHeader>
+              <CardTitle className="flex items-center gap-2">
+                <Clock className="size-4 text-ink-faint" aria-hidden /> Time zone
+              </CardTitle>
+            </CardHeader>
+            <CardContent className="space-y-3 text-sm">
+              {tenant.can_write_tenant ? (
+                <TeamTimezoneForm current={tenant.timezone} timezones={timezones} />
+              ) : (
+                <div>
+                  <div className="text-ink">{tenant.timezone.replace(/_/g, ' ')}</div>
+                  <div className="text-xs text-ink-faint">Requires tenant settings access to change.</div>
+                </div>
+              )}
+              <p className="text-ink-faint">
+                You are seeing times in {identity.displayTimezone.replace(/_/g, ' ')}
+                {identity.displayTimezone === tenant.timezone ? '' : ' (your own choice)'}: it is
+                now {formatDateTime(new Date())}.
+              </p>
             </CardContent>
           </Card>
         )}

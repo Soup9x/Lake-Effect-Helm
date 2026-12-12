@@ -297,7 +297,7 @@ describe('one account, not the tenant', () => {
     const as = (actorId: string, email: string) => readMyPreferences({
       actorId, actorType: 'user', email, name: email,
       tenantId: IDS.tenant1, tenantName: 'Northwind',
-      roleKey: 'super_admin', memberships: [],
+      roleKey: 'super_admin', memberships: [], displayTimezone: 'UTC',
     });
 
     /*
