@@ -101,10 +101,13 @@ async function main(): Promise<void> {
         `;
       } else {
         const out = await performVerify({ databaseUrl: adminUrl(), adminUrl: adminUrl(), passphrase: await passphrase(), destination, volumes: {}, log: say });
+        // Helm being unable to open the restore is the worse news, so it is
+        // the error shown when both are wrong.
+        const error = out.ok ? null : !out.access.ok ? out.access.detail : 'restored row counts do not match the live database';
         await sql`
           UPDATE backup_run SET status = ${out.ok ? 'succeeded' : 'failed'}, finished_at = now(), destination = ${s.destination_kind},
-            location = ${out.set}, detail = ${sql.json({ counts: out.counts, log: lines })},
-            error = ${out.ok ? null : 'restored row counts do not match the live database'}
+            location = ${out.set}, detail = ${sql.json({ counts: out.counts, access: { ok: out.access.ok, detail: out.access.detail }, log: lines })},
+            error = ${error}
           WHERE id = ${id}::uuid
         `;
       }
@@ -130,8 +133,10 @@ async function main(): Promise<void> {
   let lastScheduled: Date | null = (await sql<{ t: Date | null }[]>`
     SELECT max(started_at) AS t FROM backup_run WHERE kind = 'backup' AND trigger = 'schedule'
   `)[0]?.t ?? null;
+  // In UTC, like `today` below: the database's own time zone would make a
+  // restart late in a UTC day look like a different day, and rehearse twice.
   let lastVerifyDay: string | null = (await sql<{ d: string | null }[]>`
-    SELECT to_char(max(started_at), 'YYYY-MM-DD') AS d FROM backup_run WHERE kind = 'verify' AND trigger = 'schedule'
+    SELECT to_char(max(started_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d FROM backup_run WHERE kind = 'verify' AND trigger = 'schedule'
   `)[0]?.d ?? null;
   const bootedAt = new Date();
   let diskMeasuredAt = 0;

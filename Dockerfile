@@ -172,8 +172,10 @@ USER root
 # it, otherwise the next one up. node:26-alpine moved to an Alpine release
 # without postgresql16-client by December 2026, which broke this build. A newer
 # pg_dump reads an older server, and its dumps of a 16 server restore into 16,
-# so a later client is safe here; an older one would not be. `pg_dump
-# --version` fails the build if none of them installed.
+# so a later client is safe here; an older one would not be. A newer
+# pg_restore's first line, SET transaction_timeout, is unknown to 16; the
+# rehearsal tolerates exactly that (restoreDump in src/lib/backups/runner.ts).
+# `pg_dump --version` fails the build if none of them installed.
 RUN apk add --no-cache tar \
  && for v in 16 17 18; do apk add --no-cache "postgresql$v-client" && break; done \
  && pg_dump --version
