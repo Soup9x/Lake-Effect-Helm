@@ -31,6 +31,15 @@ describe('working out the site', () => {
     expect(siteOf('https://аcme.com/')?.host).toMatch(/^xn--/);
   });
 
+  it('leaves a user name and password out of the address that website rules see', () => {
+    // What Chromium reports for a link such as https://acme.com:x@evil.test/login.
+    expect(siteOf('https://acme.com:x@evil.test/login')).toEqual({
+      host: 'evil.test', registrableDomain: 'evil.test', href: 'https://evil.test/login', hostWithPort: 'evil.test',
+    });
+    expect(siteOf('https://portal.acme.com:secret@files.acme.com:8443/a')!.href).toBe('https://files.acme.com:8443/a');
+    expect(siteOf('https://only-a-user@acme.com/')!.href).toBe('https://acme.com/');
+  });
+
   it('has nothing to say about a page that is not a website', () => {
     expect(siteOf('chrome://settings')).toBeNull();
     expect(siteOf('file:///etc/passwd')).toBeNull();

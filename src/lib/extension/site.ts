@@ -7,6 +7,12 @@
  * and in punycode, so a Unicode lookalike never equals an ASCII host, and the
  * Public Suffix List (with its private section, so `foo.github.io` is its own
  * site) gives the registrable domain.
+ *
+ * NO USER NAME OR PASSWORD IN THE ADDRESS. Chromium keeps `user:pass@` in the
+ * addresses an extension reads (tab.url, sender.url). Left in `href`, the page
+ * `https://acme.com:x@evil.test/login` would match a path or regex rule
+ * written for acme.com, though the site is evil.test, the part after the @.
+ * Path and regex rules therefore see the address without them.
  */
 import { getDomain } from 'tldts';
 
@@ -29,6 +35,8 @@ export function siteOf(raw: string): Site | null {
     return null;
   }
   if (url.protocol !== 'https:' && url.protocol !== 'http:') return null;
+  url.username = '';
+  url.password = '';
   const host = url.hostname.toLowerCase().replace(/\.$/, '');
   if (!host) return null;
   const domain = getDomain(host, { allowPrivateDomains: true });

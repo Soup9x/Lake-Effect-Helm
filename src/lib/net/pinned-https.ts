@@ -1,9 +1,9 @@
 /**
  * HTTPS to a self-hosted service whose certificate may be self-signed (1110).
  *
- * The same shape as UniFi's client (src/lib/unifi/client.ts), without its
- * controller-specific messages, for any integration that talks to a box on a
- * client's or the MSP's own network:
+ * For any integration that talks to a box on a client's or the MSP's own
+ * network (Proxmox through pinnedGet; UniFi through pinnedAgent, with its own
+ * messages, because it also POSTs):
  *
  *   No pin      ordinary chain verification against this host's trust store.
  *   A pin       exactly one certificate is accepted, by its sha256. A
@@ -47,7 +47,31 @@ function bareHost(hostname: string): string {
   return hostname.replace(/^\[(.*)\]$/, '$1');
 }
 
-function agentFor(pinnedSha256: string | null, handshakeTimeoutMs: number): Agent {
+/** What a pinned connection reports when it refuses, so a caller can word it its own way. */
+export interface PinErrors {
+  noCertificate(): Error;
+  mismatch(expected: string, actual: string): Error;
+  handshakeTimeout(seconds: number): Error;
+}
+
+const PIN_ERRORS: PinErrors = {
+  noCertificate: () => new PinnedHttpsError('the server presented no certificate', 'tls_untrusted'),
+  mismatch: (expected, actual) => new PinnedHttpsError(
+    `the server's certificate does not match the one this connection trusts ` +
+      `(expected ${expected.slice(0, 16)}…, got ${actual.slice(0, 16)}…)`,
+    'tls_pin_mismatch',
+  ),
+  handshakeTimeout: (seconds) => new PinnedHttpsError(`no TLS handshake within ${seconds}s`, 'unreachable'),
+};
+
+/**
+ * The agent for one request. Without a pin, ordinary chain verification. With
+ * one, the socket is handed to the HTTP layer only once the certificate's
+ * sha256 matches (see the ordering note above), and a server that accepts TCP
+ * but never finishes TLS is given up on after `handshakeTimeoutMs`, because the
+ * request's own timeout only starts after the handshake.
+ */
+export function pinnedAgent(pinnedSha256: string | null, handshakeTimeoutMs: number, errors: PinErrors = PIN_ERRORS): Agent {
   if (!pinnedSha256) return new Agent({ rejectUnauthorized: true, keepAlive: false });
 
   const pinned = normaliseFingerprint(pinnedSha256);
@@ -72,16 +96,12 @@ function agentFor(pinnedSha256: string | null, handshakeTimeoutMs: number): Agen
         const actual = cert?.fingerprint256 ? normaliseFingerprint(cert.fingerprint256) : null;
         if (!actual) {
           socket.destroy();
-          callback(new PinnedHttpsError('the server presented no certificate', 'tls_untrusted'));
+          callback(errors.noCertificate());
           return;
         }
         if (actual !== pinned) {
           socket.destroy();
-          callback(new PinnedHttpsError(
-            `the server's certificate does not match the one this connection trusts ` +
-              `(expected ${pinned.slice(0, 16)}…, got ${actual.slice(0, 16)}…)`,
-            'tls_pin_mismatch',
-          ));
+          callback(errors.mismatch(pinned, actual));
           return;
         }
         callback(null, socket);
@@ -90,7 +110,7 @@ function agentFor(pinnedSha256: string | null, handshakeTimeoutMs: number): Agen
     // The request's own timeout starts after the handshake; this covers a
     // server that accepts TCP and never finishes TLS.
     const handshake = setTimeout(() => {
-      socket.destroy(new PinnedHttpsError(`no TLS handshake within ${handshakeTimeoutMs / 1000}s`, 'unreachable'));
+      socket.destroy(errors.handshakeTimeout(handshakeTimeoutMs / 1000));
     }, handshakeTimeoutMs);
     socket.on('error', (error) => {
       clearTimeout(handshake);
@@ -129,7 +149,7 @@ export function pinnedGet(url: string, request: PinnedRequest): Promise<{ status
         port: target.port || 443,
         path: `${target.pathname}${target.search}`,
         method: 'GET',
-        agent: agentFor(request.pinnedSha256, request.timeoutMs),
+        agent: pinnedAgent(request.pinnedSha256, request.timeoutMs),
         headers: request.headers,
         timeout: request.timeoutMs,
       },

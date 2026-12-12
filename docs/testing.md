@@ -42,7 +42,7 @@ because that file means `deploy/init-secrets.sh` provisioned a real deployment
 there. CI runs the same commands against a `postgres:16-alpine` service.
 
 Integration files run one at a time (`fileParallelism: false` in
-`vitest.config.ts`), because each file rebuilds the same database in its
+`vitest.config.mts`), because each file rebuilds the same database in its
 `beforeAll`. Inside a file, tests run in order and may build on each other's
 rows, so read a file's `beforeAll` and `beforeEach` before adding to it.
 

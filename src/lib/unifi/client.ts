@@ -25,15 +25,18 @@
  * WHY node:https AND NOT fetch
  *
  * Certificate pinning. Node's fetch gives no hook that runs BEFORE the request
- * is written to the socket, and this request carries an API key in a header. A
- * custom agent below refuses to hand the socket to the HTTP layer at all until
- * the certificate matches, so the key cannot reach a connection we have not
- * authenticated. That ordering is the whole point and it is not expressible
- * with fetch.
+ * is written to the socket, and this request carries an API key in a header.
+ * The pinning agent (src/lib/net/pinned-https.ts, shared with Proxmox) refuses
+ * to hand the socket to the HTTP layer at all until the certificate matches,
+ * so the key cannot reach a connection we have not authenticated. That
+ * ordering is the whole point and it is not expressible with fetch.
  */
-import { Agent, request as httpsRequest, type RequestOptions } from 'node:https';
-import { connect as tlsConnect, type TLSSocket } from 'node:tls';
-import type { Socket } from 'node:net';
+import { request as httpsRequest, type Agent, type RequestOptions } from 'node:https';
+import {
+  PinnedHttpsError, inspectCertificate as inspectServerCertificate, pinnedAgent, type CertificateInfo, type PinErrors,
+} from '../net/pinned-https';
+
+export type { CertificateInfo };
 
 /** Where the Integration API lives under a controller's origin. */
 const INTEGRATION_PREFIX = '/proxy/network/integration/v1';
@@ -81,132 +84,42 @@ export interface UnifiTarget {
   readonly timeoutMs?: number;
 }
 
-/** sha256 of a certificate, as Node reports it, normalised to lowercase hex. */
-function normaliseFingerprint(raw: string): string {
-  return raw.replace(/:/g, '').toLowerCase();
-}
-
 /**
- * SNI, but only when the host is a name.
+ * How a refused connection reads for a UniFi mapping: the same checks as every
+ * pinned integration (pinnedAgent), in this integration's words.
  *
- * RFC 6066 forbids an IP literal in Server Name Indication, Node warns about it
- * and a future version will drop it silently. A controller reached by address
- * rather than by name is an ordinary on-premises case, so this returns
- * undefined there instead of sending something the peer is entitled to reject.
- */
-function sniFor(host: string | undefined): string | undefined {
-  if (!host) return undefined;
-  const isIpv4 = /^\d{1,3}(\.\d{1,3}){3}$/.test(host);
-  const isIpv6 = host.includes(':');
-  return isIpv4 || isIpv6 ? undefined : host;
-}
-
-/**
- * An agent that will not surrender a socket until the certificate matches.
- *
- * For a pinned target we must disable Node's chain verification — a self-signed
- * certificate can never satisfy it — and substitute an exact-certificate check,
- * which is strictly stronger for this case: a chain check accepts any
+ * For a pinned target Node's chain verification is off — a self-signed
+ * certificate can never satisfy it — and an exact-certificate check takes its
+ * place, which is strictly stronger here: a chain check accepts any
  * certificate from any trusted CA, a pin accepts one certificate.
- *
- * THE ORDERING IS THE SECURITY PROPERTY. The check happens inside
- * createConnection, before the socket is returned, so the HTTP layer never
- * writes the API key to a connection whose certificate we have not matched.
- * Checking on a 'secureConnect' listener after the request was created would
- * race the request body.
  */
+const PIN_ERRORS: PinErrors = {
+  noCertificate: () => new UnifiError('the controller presented no certificate', 'tls_untrusted'),
+  mismatch: (expected, actual) => new UnifiError(
+    `the controller's certificate does not match the pin for this mapping ` +
+      `(expected ${expected.slice(0, 16)}…, got ${actual.slice(0, 16)}…)`,
+    'tls_pin_mismatch',
+    'The certificate changed. If the controller was legitimately ' +
+      'rebuilt or renewed, re-run the connection test and accept the ' +
+      'new fingerprint. If it did not change on purpose, stop and ' +
+      'find out why.',
+  ),
+  /*
+   * The request's own `timeout` only starts once the agent hands over a
+   * socket, which is after the handshake. A controller that accepts TCP and
+   * never completes TLS therefore hung the sync forever — holding its
+   * advisory lock, so polling stopped for every tenant on every replica.
+   */
+  handshakeTimeout: (seconds) => new UnifiError(
+    `no TLS handshake within ${seconds}s`,
+    'unreachable',
+    'Something accepted the connection but did not complete TLS. Check the ' +
+      'address and port point at the console itself.',
+  ),
+};
+
 function agentFor(target: UnifiTarget, handshakeTimeoutMs = 15_000): Agent {
-  if (!target.pinnedSha256) {
-    // The ordinary path: a controller with a certificate that chains to a CA
-    // this host trusts, whether public or added through NODE_EXTRA_CA_CERTS.
-    return new Agent({ rejectUnauthorized: true, keepAlive: false });
-  }
-
-  const pinned = target.pinnedSha256.toLowerCase();
-
-  const agent = new Agent({ keepAlive: false });
-  // @ts-expect-error -- createConnection is a documented Agent hook that the
-  // bundled types do not describe. Assigning it is the supported way to control
-  // how an https.Agent establishes its TLS socket.
-  agent.createConnection = (
-    options: RequestOptions,
-    callback: (error: Error | null, socket?: Socket) => void,
-  ): void => {
-    // Built explicitly rather than spread from `options`: an https.Agent's
-    // connection options carry HTTP-layer members that mean nothing to
-    // tls.connect, and spreading them in has no upside beyond looking tidy.
-    const host = typeof options.host === 'string' ? options.host : undefined;
-
-    const socket: TLSSocket = tlsConnect(
-      {
-        host,
-        port: Number(options.port ?? 443),
-        servername: sniFor(host),
-        // We verify the certificate ourselves, below, against a pin. This is
-        // not "trust anything": nothing is trusted until the fingerprint
-        // matches, and the socket is destroyed if it does not.
-        rejectUnauthorized: false,
-      },
-      () => {
-        clearTimeout(handshake);
-        const cert = socket.getPeerCertificate();
-        const actual = cert?.fingerprint256 ? normaliseFingerprint(cert.fingerprint256) : null;
-
-        if (!actual) {
-          socket.destroy();
-          callback(
-            new UnifiError(
-              'the controller presented no certificate',
-              'tls_untrusted',
-            ),
-          );
-          return;
-        }
-
-        if (actual !== pinned) {
-          socket.destroy();
-          callback(
-            new UnifiError(
-              `the controller's certificate does not match the pin for this mapping ` +
-                `(expected ${pinned.slice(0, 16)}…, got ${actual.slice(0, 16)}…)`,
-              'tls_pin_mismatch',
-              'The certificate changed. If the controller was legitimately ' +
-                'rebuilt or renewed, re-run the connection test and accept the ' +
-                'new fingerprint. If it did not change on purpose, stop and ' +
-                'find out why.',
-            ),
-          );
-          return;
-        }
-
-        callback(null, socket);
-      },
-    );
-
-    /*
-     * The request's own `timeout` only starts once this callback hands over a
-     * socket, which is after the handshake. A controller that accepts TCP and
-     * never completes TLS therefore hung the sync forever — holding its
-     * advisory lock, so polling stopped for every tenant on every replica.
-     */
-    const handshake = setTimeout(() => {
-      socket.destroy(
-        new UnifiError(
-          `no TLS handshake within ${handshakeTimeoutMs / 1000}s`,
-          'unreachable',
-          'Something accepted the connection but did not complete TLS. Check the ' +
-            'address and port point at the console itself.',
-        ),
-      );
-    }, handshakeTimeoutMs);
-
-    socket.on('error', (error) => {
-      clearTimeout(handshake);
-      callback(error);
-    });
-  };
-
-  return agent;
+  return pinnedAgent(target.pinnedSha256, handshakeTimeoutMs, PIN_ERRORS);
 }
 
 interface PaginatedResponse<T> {
@@ -435,80 +348,18 @@ export async function listClients(target: UnifiTarget, siteId: string): Promise<
  * this connects, reads the certificate and hangs up without sending anything,
  * so no credential is exposed to a certificate nobody has accepted yet.
  */
-export interface CertificateInfo {
-  sha256: string;
-  subject: string;
-  issuer: string;
-  validTo: string;
-  selfSigned: boolean;
-  /** Whether it verifies against this host's trust store as-is. */
-  trusted: boolean;
-}
-
 export async function inspectCertificate(
   controllerUrl: string,
   timeoutMs = 10_000,
 ): Promise<CertificateInfo> {
-  const origin = new URL(controllerUrl);
-
-  return new Promise<CertificateInfo>((resolve, reject) => {
-    const socket = tlsConnect(
-      {
-        host: origin.hostname,
-        port: Number(origin.port || 443),
-        servername: sniFor(origin.hostname),
-        // Reading a certificate is not trusting it. Nothing is sent on this
-        // socket — no API key, no request — so an unverified peer learns
-        // nothing beyond the fact that somebody connected.
-        rejectUnauthorized: false,
-        timeout: timeoutMs,
-      },
-      () => {
-        const cert = socket.getPeerCertificate();
-        const authorized = socket.authorized;
-        socket.end();
-
-        if (!cert?.fingerprint256) {
-          reject(new UnifiError('the controller presented no certificate', 'tls_untrusted'));
-          return;
-        }
-
-        // CN is `string | string[]` in the type, and genuinely is an array on a
-        // certificate carrying several. Joined rather than indexed, so a
-        // multi-CN certificate reads as what it is instead of silently
-        // showing the first one.
-        const nameOf = (field: string | string[] | undefined, fallback: unknown): string =>
-          Array.isArray(field) ? field.join(', ') : (field ?? JSON.stringify(fallback ?? {}));
-
-        const subject = nameOf(cert.subject?.CN, cert.subject);
-        const issuer = nameOf(cert.issuer?.CN, cert.issuer);
-
-        resolve({
-          sha256: normaliseFingerprint(cert.fingerprint256),
-          subject,
-          issuer,
-          validTo: cert.valid_to ?? 'unknown',
-          selfSigned: subject === issuer,
-          trusted: authorized,
-        });
-      },
-    );
-
-    socket.on('timeout', () => {
-      socket.destroy();
-      reject(
-        new UnifiError(
-          `no TLS response from ${origin.host} within ${timeoutMs / 1000}s`,
-          'unreachable',
-          'Check that this server can reach the controller on that port.',
-        ),
-      );
-    });
-
-    socket.on('error', (error) => {
-      reject(new UnifiError(`could not reach ${origin.host}: ${error.message}`, 'unreachable'));
-    });
-  });
+  try {
+    return await inspectServerCertificate(controllerUrl, timeoutMs);
+  } catch (error) {
+    if (!(error instanceof PinnedHttpsError)) throw error;
+    throw error.kind === 'tls_untrusted'
+      ? new UnifiError('the controller presented no certificate', 'tls_untrusted')
+      : new UnifiError(error.message, 'unreachable', 'Check that this server can reach the controller on that port.');
+  }
 }
 
 /**
@@ -625,6 +476,12 @@ export async function registerWebhook(
     );
 
     req.on('error', (error: NodeJS.ErrnoException) => {
+      // A refused pin or a stalled handshake, already in this integration's
+      // words and with its own kind (tls_pin_mismatch stays tls_pin_mismatch).
+      if (error instanceof UnifiError) {
+        reject(error);
+        return;
+      }
       reject(
         new UnifiError(
           `could not reach ${origin.host}: ${error.message}`,

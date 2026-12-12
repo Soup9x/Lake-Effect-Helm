@@ -250,6 +250,11 @@ fail() {
 }
 
 # --- 3. fetch and check the commit ------------------------------------------
+# The table's CHECK constraint already holds target_commit to 40 hex digits.
+# Checked here as well, so nothing from the database reaches git unless it is
+# a full commit id, whatever that constraint says in future.
+[[ $target =~ ^[0-9a-f]{40}$ ]] || fail "the requested update does not name a full commit id"
+
 branch=$(env_value HELM_UPDATE_BRANCH); branch=${branch:-main}
 from=$(as_owner git rev-parse HEAD 2>>"$log_file") || fail "this is not a git checkout"
 sql "UPDATE helm_update SET from_commit = :'from' WHERE id = :'id';" -v id="$id" -v from="$from" >/dev/null || true
