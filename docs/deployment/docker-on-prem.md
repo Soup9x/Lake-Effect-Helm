@@ -11,7 +11,7 @@ something is the way it is, or when something breaks.
 > **Which guide is which.** These two sit side by side in this directory and
 > do different jobs. This one owns *installation*: getting from a bare host to
 > a running stack. [`on-premises.md`](on-premises.md) owns *operation*:
-> master-key rotation, migrating custody into Vault, storage separation,
+> master-key rotation, Vault for new installs, storage separation,
 > upgrades. Where they overlap, this is the more detailed Docker walkthrough
 > and that is the runbook. Neither replaces the other.
 
@@ -675,7 +675,7 @@ Add further tenants and users through the application, not by re-running this.
 | Profile | Command | Purpose |
 | --- | --- | --- |
 | `bootstrap` | `docker compose --profile bootstrap run --rm bootstrap …` | First tenant and administrator |
-| `maintenance` | `docker compose --profile maintenance run --rm rotate-kek --reason "…"` | Re-wrap every tenant DEK onto a new master key version |
+| `maintenance` | `docker compose --profile maintenance run --rm rotate-kek --reason "…"` | Re-wrap every key the master key protects onto its newest version |
 
 ---
 

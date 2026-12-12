@@ -14,7 +14,7 @@
 import { createHash, randomBytes } from 'node:crypto';
 import { db } from '../db/client';
 import { openField, sealField, wipe, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+import { localTotpKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
 import { base32Encode, buildOtpAuthUri, verifyTotp } from '../crypto/totp';
 
@@ -24,8 +24,8 @@ const RECOVERY_CODES = 10;
 /** A sign-in that shows a new seed reuses it for this long, so a resubmission matches. */
 const PENDING_REUSE_MINUTES = 15;
 
-const context = (userId: string): EncryptionContext =>
-  ({ 'helm:purpose': 'local-totp-seed', 'helm:user': userId });
+// Kept in kek.ts so master key rotation re-derives the same context.
+const context = localTotpKeyContext;
 const binding = (userId: string): SecretBinding =>
   ({ tenantId: 'user', secretId: userId, field: 'totp_seed', version: 1 });
 
