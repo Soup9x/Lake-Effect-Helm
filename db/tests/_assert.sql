@@ -30,21 +30,102 @@ BEGIN
 END;
 $$;
 
+-- check_raises, and the refusal must be the one the test is about: a test of
+-- one guard must not pass because an earlier guard refused first.
+CREATE OR REPLACE FUNCTION helm_test.check_raises_like(p_description text, p_sql text, p_pattern text)
+  RETURNS void
+  LANGUAGE plpgsql
+AS $$
+BEGIN
+  BEGIN
+    EXECUTE p_sql;
+  EXCEPTION WHEN OTHERS THEN
+    IF SQLERRM !~* p_pattern THEN
+      RAISE EXCEPTION E'\n  FAIL: % — rejected, but for another reason: %', p_description, SQLERRM
+        USING ERRCODE = 'assert_failure';
+    END IF;
+    RAISE NOTICE '  ok  % (rejected: %)', p_description, left(SQLERRM, 70);
+    RETURN;
+  END;
+  RAISE EXCEPTION E'\n  FAIL: % — statement was ACCEPTED but should have been rejected', p_description
+    USING ERRCODE = 'assert_failure';
+END;
+$$;
+
+-- Signs a person in for a test: a real auth_session row, as Auth.js or local
+-- sign-in would write it (sha256 of the token, 1290), and the token that a
+-- browser's cookie would carry. Since 1580 the request role needs one to open
+-- a context. A negative lifetime gives an expired session. Not a person (a
+-- service account, an unknown id): no row, and a token that proves nothing.
+CREATE OR REPLACE FUNCTION helm_test.sign_in(p_user uuid, p_lifetime interval DEFAULT interval '1 hour')
+  RETURNS text
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = public, pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_token text := replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+BEGIN
+  IF EXISTS (SELECT 1 FROM app_user WHERE id = p_user) THEN
+    INSERT INTO auth_session (session_token, user_id, expires)
+    VALUES (encode(sha256(convert_to(v_token, 'UTF8')), 'hex'), p_user, now() + p_lifetime);
+  END IF;
+  RETURN v_token;
+END;
+$$;
+
+-- Issues an API token for a test, in the shape auth/tokens.ts mints them
+-- (helm_<kind>_<8>.<secret>, sha256 of the whole token stored), and returns
+-- the token itself.
+CREATE OR REPLACE FUNCTION helm_test.issue_token(
+  p_tenant uuid, p_actor uuid, p_actor_type actor_type DEFAULT 'user',
+  p_scopes text[] DEFAULT '{*}', p_expires_at timestamptz DEFAULT NULL)
+  RETURNS text
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = public, pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_prefix text := CASE WHEN p_actor_type = 'service_account' THEN 'helm_sa_' ELSE 'helm_pa_' END
+                   || substr(md5(gen_random_uuid()::text), 1, 8);
+  v_token  text := v_prefix || '.' || replace(gen_random_uuid()::text || gen_random_uuid()::text, '-', '');
+BEGIN
+  INSERT INTO api_token (tenant_id, token_type, service_account_id, user_id, name,
+                         token_prefix, token_hash, scopes, expires_at)
+  VALUES (p_tenant,
+          CASE WHEN p_actor_type = 'service_account' THEN 'service_account' ELSE 'user_pat' END::api_token_type,
+          CASE WHEN p_actor_type = 'service_account' THEN p_actor END,
+          CASE WHEN p_actor_type = 'user' THEN p_actor END,
+          'test token', v_prefix, sha256(convert_to(v_token, 'UTF8')), p_scopes, p_expires_at);
+  RETURN v_token;
+END;
+$$;
+
 -- Void-returning wrapper so the test scripts do not print the whole resolved
 -- context jsonb on every BEGIN. psql does not interpolate :variables inside
--- dollar-quoted blocks, so a DO block is not an option here.
+-- dollar-quoted blocks, so a DO block is not an option here. Signs the actor
+-- in first, as a request would arrive signed in (1580).
 CREATE OR REPLACE FUNCTION helm_test.ctx(p_tenant uuid, p_actor uuid)
   RETURNS void
   LANGUAGE plpgsql
 AS $$
 BEGIN
-  PERFORM helm.set_session_context(p_tenant, p_actor);
+  PERFORM helm.set_session_context(p_tenant, p_actor, p_proof => helm_test.sign_in(p_actor));
 END;
 $$;
 
--- Overwrites one field of this transaction's sealed session context (1550).
+-- The same for a service account, which proves itself with an API token.
+CREATE OR REPLACE FUNCTION helm_test.ctx_service(p_tenant uuid, p_service uuid)
+  RETURNS void
+  LANGUAGE plpgsql
+AS $$
+BEGIN
+  PERFORM helm.set_session_context(p_tenant, p_service, 'service_account',
+    p_proof => helm_test.issue_token(p_tenant, p_service, 'service_account'));
+END;
+$$;
+
+-- Overwrites one field of this transaction's sealed session context (1570).
 -- SECURITY DEFINER and owned by the superuser that loads this file, so a test
--- can play a compromised request role: since 1550 helm_app cannot change its
+-- can play a compromised request role: since 1570 helm_app cannot change its
 -- context, and the guards behind the context (the membership triggers, for
 -- one) are still worth testing as the second wall. Never in a migration.
 CREATE OR REPLACE FUNCTION helm_test.forge_context(p_field text, p_value text)
@@ -432,6 +513,10 @@ GRANT USAGE ON SCHEMA helm_test TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check(text, boolean) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check_raises(text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.ctx(uuid, uuid) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.ctx_service(uuid, uuid) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.sign_in(uuid, interval) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.issue_token(uuid, uuid, actor_type, text[], timestamptz) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.check_raises_like(text, text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.forge_context(text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.rls_catalogue_gaps() TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check_rls_catalogue() TO PUBLIC;

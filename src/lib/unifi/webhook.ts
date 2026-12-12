@@ -194,6 +194,10 @@ async function applyEvents(
     return 0;
   }
 
+  // As the worker, not the request role: the controller's signature is what
+  // authenticated this request, and it is nobody's sign-in, so the database
+  // would refuse the request role a context for the sync's service account
+  // (1580). The poll applies the same events the same way.
   return withTenant(
     {
       tenantId: target.tenant_id,
@@ -220,6 +224,7 @@ async function applyEvents(
       }
       return applied;
     },
+    { role: 'worker' },
   );
 }
 

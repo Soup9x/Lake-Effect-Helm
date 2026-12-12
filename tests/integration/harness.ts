@@ -10,9 +10,11 @@
  * Point it at a throwaway database — `resetDatabase()` drops and rebuilds it.
  */
 import { execFileSync } from 'node:child_process';
-import { randomBytes } from 'node:crypto';
+import { createHash, randomBytes } from 'node:crypto';
 import postgres from 'postgres';
 import { closeAllPools, registerPool, type DbRole } from '../../src/lib/db/client';
+import type { SessionContextRequest } from '../../src/lib/db/context';
+import { useCredentialSource } from '../../src/lib/db/credential';
 import { BlindIndex } from '../../src/lib/crypto/blind-index';
 import { DekCache } from '../../src/lib/crypto/dek-cache';
 import { LocalDevKekProvider } from '../../src/lib/crypto/kek';
@@ -108,10 +110,79 @@ export function connectPools(): void {
   for (const [role, user] of Object.entries(ROLE_USERS) as [DbRole, string][]) {
     registerPool(role, connect(user));
   }
+  useCredentialSource(testCredential);
 }
 
 export async function disconnectPools(): Promise<void> {
-  await closeAllPools();
+  const closing = minter?.end({ timeout: 5 });
+  minter = null;
+  signedIn.clear();
+  await Promise.all([closeAllPools(), closing]);
+}
+
+/**
+ * Signs the actor in for real, the way every web request arrives signed in.
+ *
+ * Since 1580 helm.set_session_context() opens a context for helm_app only for
+ * the actor whose session or API token the request carried. Tests that call a
+ * service or a route without a cookie of their own get one minted here, with
+ * the superuser: a session for a person, a '*' token for a service account.
+ * A test that sends a real cookie or bearer token through a route wrapper is
+ * proved by that instead, and so is one that wraps its call in
+ * runWithCredential() with a token it issued.
+ *
+ * Reused per actor while it still exists, so a test that deletes every
+ * session gets a fresh one rather than a refusal; marked by its user agent so
+ * a test counting sessions can tell it apart.
+ */
+export const TEST_CREDENTIAL_AGENT = 'helm integration test sign-in';
+let minter: postgres.Sql | null = null;
+const signedIn = new Map<string, { token: string; check: string }>();
+
+const sha256 = (value: string) => createHash('sha256').update(value, 'utf8').digest();
+
+async function testCredential(request: SessionContextRequest): Promise<string | undefined> {
+  // A token-authenticated context is the test's to prove: the token it issued
+  // is the only thing that can.
+  if (request.apiTokenId) return undefined;
+  minter ??= connect(PG.superuser);
+  const sql = minter;
+  const service = request.actorType === 'service_account';
+  const key = `${request.tenantId}:${request.actorId}`;
+
+  const known = signedIn.get(key);
+  if (known) {
+    const live = service
+      ? await sql`SELECT 1 FROM api_token WHERE token_prefix = ${known.check} AND revoked_at IS NULL`
+      : await sql`SELECT 1 FROM auth_session WHERE session_token = ${known.check} AND expires > now()`;
+    if (live.length > 0) return known.token;
+  }
+
+  if (service) {
+    const prefix = `helm_sa_${randomBytes(8).toString('hex').slice(0, 8)}`;
+    const token = `${prefix}.${randomBytes(32).toString('base64url')}`;
+    const inserted = await sql`
+      INSERT INTO api_token (tenant_id, token_type, service_account_id, name, token_prefix, token_hash, scopes)
+      SELECT ${request.tenantId}::uuid, 'service_account', id, 'Integration test sign-in', ${prefix}, ${sha256(token)}, '{*}'
+      FROM service_account WHERE id = ${request.actorId}::uuid AND tenant_id = ${request.tenantId}::uuid
+      RETURNING 1
+    `;
+    if (inserted.length === 0) return undefined;
+    signedIn.set(key, { token, check: prefix });
+    return token;
+  }
+
+  const token = randomBytes(32).toString('base64url');
+  const stored = sha256(token).toString('hex');
+  const inserted = await sql`
+    INSERT INTO auth_session (session_token, user_id, expires, user_agent)
+    SELECT ${stored}, id, now() + interval '1 hour', ${TEST_CREDENTIAL_AGENT}
+    FROM app_user WHERE id = ${request.actorId}::uuid
+    RETURNING 1
+  `;
+  if (inserted.length === 0) return undefined;
+  signedIn.set(key, { token, check: stored });
+  return token;
 }
 
 /** A superuser handle, for assertions that deliberately bypass RLS. */
