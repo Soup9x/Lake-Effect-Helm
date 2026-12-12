@@ -1,5 +1,5 @@
 /**
- * Which credential a request signed in with, for the database (1580).
+ * Which credential a request signed in with, for the database (1590).
  *
  * helm.set_session_context() opens a context for the web app only for the
  * actor whose credential the request carried. This picks the credential the

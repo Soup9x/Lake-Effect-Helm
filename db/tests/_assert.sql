@@ -54,7 +54,7 @@ $$;
 
 -- Signs a person in for a test: a real auth_session row, as Auth.js or local
 -- sign-in would write it (sha256 of the token, 1290), and the token that a
--- browser's cookie would carry. Since 1580 the request role needs one to open
+-- browser's cookie would carry. Since 1590 the request role needs one to open
 -- a context. A negative lifetime gives an expired session. Not a person (a
 -- service account, an unknown id): no row, and a token that proves nothing.
 CREATE OR REPLACE FUNCTION helm_test.sign_in(p_user uuid, p_lifetime interval DEFAULT interval '1 hour')
@@ -102,7 +102,7 @@ $$;
 -- Void-returning wrapper so the test scripts do not print the whole resolved
 -- context jsonb on every BEGIN. psql does not interpolate :variables inside
 -- dollar-quoted blocks, so a DO block is not an option here. Signs the actor
--- in first, as a request would arrive signed in (1580).
+-- in first, as a request would arrive signed in (1590).
 CREATE OR REPLACE FUNCTION helm_test.ctx(p_tenant uuid, p_actor uuid)
   RETURNS void
   LANGUAGE plpgsql

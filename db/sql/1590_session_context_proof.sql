@@ -1,5 +1,5 @@
 -- =============================================================================
--- 1580 — a session context needs the request's own sign-in (deep review D3,
+-- 1590 — a session context needs the request's own sign-in (deep review D3,
 --        part 2)
 --
 -- WHAT WAS LEFT. 1570 sealed the context, so nothing can change it once it is
@@ -42,7 +42,7 @@ SET search_path = public, extensions;
 --    parameter is a new signature, so it is a DROP and a CREATE, and the
 --    grants have to be put back by hand.
 -- -----------------------------------------------------------------------------
-CREATE TEMP TABLE helm_1580_grantees AS
+CREATE TEMP TABLE helm_1590_grantees AS
 SELECT CASE WHEN a.grantee = 0 THEN 'PUBLIC'
             ELSE (SELECT quote_ident(r.rolname) FROM pg_roles r WHERE r.oid = a.grantee) END AS grantee
 FROM pg_proc p, aclexplode(p.proacl) a
@@ -91,7 +91,7 @@ DECLARE
 BEGIN
   PERFORM helm.assert_in_transaction();
 
-  -- 1580: the request's own sign-in. Asked of every caller except the roles
+  -- 1590: the request's own sign-in. Asked of every caller except the roles
   -- that open contexts for work with no sign-in behind it (the worker, key
   -- administration, the auditor) and a superuser. session_user, not
   -- current_user: it is the role the connection logged in as, which SET ROLE
@@ -332,7 +332,7 @@ DO $grants$
 DECLARE
   r record;
 BEGIN
-  FOR r IN SELECT grantee FROM helm_1580_grantees LOOP
+  FOR r IN SELECT grantee FROM helm_1590_grantees LOOP
     EXECUTE format(
       'GRANT EXECUTE ON FUNCTION helm.set_session_context(uuid, uuid, actor_type, text, inet, text, uuid, text) TO %s',
       r.grantee);
@@ -340,12 +340,12 @@ BEGIN
 END;
 $grants$;
 
-DROP TABLE helm_1580_grantees;
+DROP TABLE helm_1590_grantees;
 
 COMMENT ON FUNCTION helm.set_session_context(uuid, uuid, actor_type, text, inet, text, uuid, text) IS
   'Opens a tenant context for this transaction. Role, rank, organisation scope '
   'and permissions come from membership / service_account rows, never from the '
-  'caller, and are sealed in helm.session_seal (1570). Since 1580 a caller that '
+  'caller, and are sealed in helm.session_seal (1570). Since 1590 a caller that '
   'logged in as anything but the worker, key administration or auditor role '
   'must pass p_proof, the request''s own session token or API token, and gets '
   'a context only for the actor that credential belongs to. See '
@@ -359,12 +359,12 @@ DO $verify$
 BEGIN
   IF NOT has_function_privilege('helm_app',
        'helm.set_session_context(uuid, uuid, actor_type, text, inet, text, uuid, text)', 'EXECUTE') THEN
-    RAISE EXCEPTION '1580: helm_app lost EXECUTE on set_session_context';
+    RAISE EXCEPTION '1590: helm_app lost EXECUTE on set_session_context';
   END IF;
   IF pg_has_role('helm_app', 'helm_worker', 'MEMBER')
      OR pg_has_role('helm_app', 'helm_key_admin', 'MEMBER')
      OR pg_has_role('helm_app', 'helm_auditor', 'MEMBER') THEN
-    RAISE EXCEPTION '1580: helm_app belongs to a role that set_session_context trusts without a sign-in';
+    RAISE EXCEPTION '1590: helm_app belongs to a role that set_session_context trusts without a sign-in';
   END IF;
 END;
 $verify$;

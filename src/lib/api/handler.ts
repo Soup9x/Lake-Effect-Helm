@@ -232,7 +232,7 @@ export function publicRoute<T>(
 
 /**
  * Every context a route opens carries the credential its request signed in
- * with (1580): the API token, or the session cookie. Read lazily, at the
+ * with (1590): the API token, or the session cookie. Read lazily, at the
  * moment a context opens, so the development bypass's own sign-in, made while
  * the identity is resolved, is there by then. A public route that opens no
  * context never reads it.

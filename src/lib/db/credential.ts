@@ -1,7 +1,7 @@
 /**
  * The credential behind the current request, for helm.set_session_context().
  *
- * Since 1580 the database opens a context for the web app (helm_app) only for
+ * Since 1590 the database opens a context for the web app (helm_app) only for
  * the person or service account whose sign-in the request carried: the
  * session cookie's token, or the API token. It checks that credential against
  * the actor it is asked for, so code that opens a context for anybody else,

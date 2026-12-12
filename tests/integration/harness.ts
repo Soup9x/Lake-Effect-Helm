@@ -123,7 +123,7 @@ export async function disconnectPools(): Promise<void> {
 /**
  * Signs the actor in for real, the way every web request arrives signed in.
  *
- * Since 1580 helm.set_session_context() opens a context for helm_app only for
+ * Since 1590 helm.set_session_context() opens a context for helm_app only for
  * the actor whose session or API token the request carried. Tests that call a
  * service or a route without a cookie of their own get one minted here, with
  * the superuser: a session for a person, a '*' token for a service account.
@@ -183,6 +183,22 @@ async function testCredential(request: SessionContextRequest): Promise<string | 
   if (inserted.length === 0) return undefined;
   signedIn.set(key, { token, check: stored });
   return token;
+}
+
+/**
+ * The credential a request by this actor would carry, for a test that opens
+ * a context in SQL itself as the request role:
+ *
+ *     SELECT helm.set_session_context(t, a, p_proof => ${await signInAs(t, a)}::text)
+ */
+export async function signInAs(
+  tenantId: string,
+  actorId: string,
+  actorType: 'user' | 'service_account' = 'user',
+): Promise<string> {
+  const proof = await testCredential({ tenantId, actorId, actorType });
+  if (!proof) throw new Error(`no sign-in to be had for ${actorType} ${actorId} in ${tenantId}`);
+  return proof;
 }
 
 /** A superuser handle, for assertions that deliberately bypass RLS. */

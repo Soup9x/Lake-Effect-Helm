@@ -28,7 +28,7 @@
  *   * It says so on every start-up.
  *   * It signs its person in for real: an ordinary session row, because the
  *     database checks every web request's sign-in before it opens a context
- *     (1580), and the bypass gets no exemption from that either.
+ *     (1590), and the bypass gets no exemption from that either.
  *
  * Either way this also tells the database layer where a request's credential
  * comes from (auth/credential.ts), for the pages, layouts and server actions

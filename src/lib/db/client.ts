@@ -53,7 +53,7 @@ const pools = new Map<DbRole, HelmSql>();
  * Roles this process serves from another role's pool. The worker sends 'app'
  * to 'worker' at start-up (workers/main.ts): every context it opens is for a
  * job with no sign-in behind it, which helm.set_session_context() accepts
- * from the worker and refuses the request role (1580). Shared code that asks
+ * from the worker and refuses the request role (1590). Shared code that asks
  * for the default role then works the same in both processes.
  */
 const servedBy = new Map<DbRole, DbRole>();
@@ -185,7 +185,7 @@ export async function closeAllPools(): Promise<void> {
  *     actor's real role and permissions rather than whatever the caller
  *     believed them to be.
  *
- *  4. As the web app, the request's own credential goes with it (1580), and
+ *  4. As the web app, the request's own credential goes with it (1590), and
  *     the database opens a context only for the actor that credential belongs
  *     to. It comes from db/credential.ts, never from the request object, so
  *     callers do not handle tokens.

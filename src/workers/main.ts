@@ -25,7 +25,7 @@ async function main(): Promise<void> {
 
   // Every context this process opens is for a job, with no sign-in behind it.
   // The database opens those for the worker and refuses them to the request
-  // role (1580), so shared code that asks for the default role gets the
+  // role (1590), so shared code that asks for the default role gets the
   // worker's connections here.
   servePoolAs('app', 'worker');
   const log = createLogger('helm-worker', (process.env.HELM_LOG_LEVEL as LogLevel) ?? 'info');

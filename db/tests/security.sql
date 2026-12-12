@@ -546,7 +546,7 @@ UPDATE membership SET status = 'suspended' WHERE user_id = :u_tech1 AND tenant_i
 SELECT helm_test.check('the suspension was written',
   (SELECT status FROM membership WHERE user_id = :u_tech1) = 'suspended');
 -- Signed in (helm_test.ctx), so the refusal is the membership's, not the
--- missing sign-in's (1580).
+-- missing sign-in's (1590).
 SELECT helm_test.check_raises_like('a suspended membership cannot open a session',
   format('SELECT helm_test.ctx(%L, %L)', :t1, :u_tech1), 'no active membership');
 ROLLBACK;
@@ -4309,7 +4309,7 @@ SELECT helm_test.check('every policy reads the session context once per query',
           ~ '(?<!SELECT )helm\.(current_tenant_id|require_tenant_id|current_actor_id|current_actor_type|current_role_key|current_role_rank|is_tenant_wide|step_up_verified|current_api_token_type|current_org_ids)\(\)|helm\.(org_in_scope|internal_visible|node_visible)\(|current_setting\(''helm\.'));
 
 \echo ''
-\echo '== 56. A session context needs the request''s own sign-in (1580, deep review D3) =='
+\echo '== 56. A session context needs the request''s own sign-in (1590, deep review D3) =='
 -- 1570 sealed the context; this is the other half. The request role used to
 -- name any actor it liked and set_session_context() believed it, so injected
 -- SQL could open a real context for another tenant's admin.
