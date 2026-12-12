@@ -23,8 +23,8 @@ export interface OrgRow {
   archived_at: Date | null;
   /** The MSP's own organisation: never offered Archive (integration secrets live there). */
   is_msp_internal: boolean;
-  /** Whether 0680's organization_logo holds bytes for this client. */
-  has_logo: boolean;
+  /** First 16 hex digits of organization_logo's sha256, or null: no uploaded logo. */
+  logo_version: string | null;
 }
 
 export interface SiteRow {
@@ -90,12 +90,12 @@ export async function readOrganization(tx: HelmTx, organizationId: string): Prom
   const [row] = await tx<OrgRow[]>`
       SELECT id, name, legal_name, status::text, relationship::text, industry, employee_count,
              timezone, website, onboarded_at, notes, tags, logo_url, archived_at, is_msp_internal,
-             -- EXISTS rather than a join: one bit is wanted, the bytes are
-             -- never read here, and organization_logo is RLS-scoped in its own
-             -- right so an invisible client contributes nothing.
-             EXISTS (
-               SELECT 1 FROM organization_logo l WHERE l.organization_id = o.id
-             ) AS has_logo
+             -- A subquery rather than a join: only the version is wanted (it
+             -- goes in the image URL), the bytes are never read here, and
+             -- organization_logo is RLS-scoped in its own right so an
+             -- invisible client contributes nothing.
+             (SELECT left(encode(l.content_sha256, 'hex'), 16)
+                FROM organization_logo l WHERE l.organization_id = o.id) AS logo_version
       FROM organization o WHERE o.id = ${organizationId}::uuid AND o.deleted_at IS NULL
     `;
   return row;

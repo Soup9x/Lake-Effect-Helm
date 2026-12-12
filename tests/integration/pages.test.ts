@@ -1443,7 +1443,7 @@ describe('which logo the pages load', () => {
     expect(table, 'the clients list should render a ClientsTable').toBeTruthy();
     const rows = table!.clients as { id: string; logoUrl: string | null }[];
     const acme = rows.find((row) => row.id === IDS.orgAcme);
-    expect(acme?.logoUrl).toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+    expect(acme?.logoUrl).toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 
   it('prefers the upload over a pasted URL, on the list and the client page', async () => {
@@ -1461,7 +1461,7 @@ describe('which logo the pages load', () => {
     const rows = (propsOf(await listPage(), 'ClientsTable')!.clients) as
       { id: string; logoUrl: string | null }[];
     expect(rows.find((row) => row.id === IDS.orgAcme)?.logoUrl)
-      .toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+      .toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
 
     const control = propsOf(
       await (await import('../../src/app/(app)/organizations/[organizationId]/page')).default({
@@ -1471,7 +1471,7 @@ describe('which logo the pages load', () => {
     );
     expect(control, 'the client page should render a LogoControl').toBeTruthy();
     expect(control!.src, 'the two pages disagreed about which logo to load')
-      .toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+      .toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 
   it('falls back to the pasted URL when nothing is uploaded', async () => {
@@ -1498,7 +1498,7 @@ describe('which logo the pages load', () => {
     const strip = propsOf(await listPage(), 'ClientStrip');
     expect(strip, 'the clients list should render a ClientStrip').toBeTruthy();
     const logos = strip!.logos as Map<string, string | null>;
-    expect(logos.get(IDS.orgAcme)).toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+    expect(logos.get(IDS.orgAcme)).toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 });
 
