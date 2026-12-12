@@ -21,7 +21,7 @@ import type { Job, JobContext, JobResult } from './runtime';
 import { describeError } from './runtime';
 import { getSecretService } from '../lib/services';
 import {
-  GraphError, fetchToken, listDomains, listGroupMembers, listGroups, listSubscribedSkus, listUsers,
+  GraphError, GraphSession, listDomains, listGroupMembersBatched, listGroups, listSubscribedSkus, listUsers,
   type GraphTarget,
 } from '../lib/m365/client';
 import {
@@ -158,8 +158,10 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
       clientId: connection.client_id,
       clientSecret: revealed.value.expose(),
     };
-    // A refused sign-in fails the whole run: nothing else can work.
-    const token = await fetchToken(target);
+    // A refused sign-in fails the whole run: nothing else can work. The
+    // session signs in again by itself if the token lapses during the run.
+    const graph = new GraphSession(target);
+    await graph.token();
 
     const part = async (name: keyof typeof parts, enabled: boolean, work: () => Promise<void>) => {
       if (!enabled) return;
@@ -176,8 +178,8 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     };
 
     await part('users', connection.sync_users, async () => {
-      const users = (await listUsers(target, token)).filter(isPerson);
-      const groups = await groupsByUser(target, token, new Set(users.map((u) => u.id)), errors, log);
+      const users = (await listUsers(graph)).filter(isPerson);
+      const groups = await groupsByUser(graph, new Set(users.map((u) => u.id)), errors, log);
       for (const user of users) {
         const mapped = mapUser(user);
         const profile = mapProfile(user, groups ? groups.get(user.id) ?? [] : null);
@@ -197,7 +199,7 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     });
 
     await part('licences', connection.sync_licences, async () => {
-      const skus = await listSubscribedSkus(target, token);
+      const skus = await listSubscribedSkus(graph);
       for (const sku of skus) {
         const mapped = mapSku(sku);
         if (!mapped) continue;
@@ -213,7 +215,7 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     });
 
     await part('domains', connection.sync_domains, async () => {
-      for (const domain of domainsToImport(await listDomains(target, token))) {
+      for (const domain of domainsToImport(await listDomains(graph))) {
         await upsert(parts.domains, log, () => withTenant(actor, async (tx) => {
           const [r] = await tx<{ outcome: string }[]>`
             SELECT outcome FROM helm.upsert_m365_domain(${connectionId}::uuid, ${domain})
@@ -250,13 +252,16 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
  * the users part, so the people still import.
  */
 async function groupsByUser(
-  target: GraphTarget, token: string, people: Set<string>, errors: string[], log: JobContext['log'],
+  graph: GraphSession, people: Set<string>, errors: string[], log: JobContext['log'],
 ): Promise<Map<string, ProfileGroup[]> | null> {
   try {
     const byUser = new Map<string, ProfileGroup[]>();
-    for (const group of await listGroups(target, token)) {
+    const groups = await listGroups(graph);
+    // 20 groups per request rather than one request per group (see client.ts).
+    const members = await listGroupMembersBatched(graph, groups.map((group) => group.id));
+    for (const group of groups) {
       const entry = { name: group.displayName?.trim() || group.mail?.trim() || group.id, kind: groupKind(group) };
-      for (const member of await listGroupMembers(target, token, group.id)) {
+      for (const member of members.get(group.id) ?? []) {
         if (member['@odata.type'] && member['@odata.type'] !== '#microsoft.graph.user') continue;
         if (!people.has(member.id)) continue;
         const list = byUser.get(member.id) ?? [];
