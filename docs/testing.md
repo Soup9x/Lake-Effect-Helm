@@ -124,6 +124,14 @@ the test that existed at the time.
    exists with the right shape. A test as the real role proves it does what it
    is for.
 
+8. **A new function gets an explicit grant.** Since `1540` nothing is
+   executable by PUBLIC by default, small helpers included. A helper that a
+   policy, CHECK constraint, default or view calls needs `GRANT EXECUTE` to
+   `helm_app` (and `helm_auditor` where it reads the table), or the first query
+   that touches the table fails with "permission denied for function".
+   `helm_test.check_function_grants()` in `security.sql` §54 names any such
+   helper before that happens.
+
 ## 4. Gaps, in priority order
 
 What remains untested or thinly tested in the core, with a sketch of the test
