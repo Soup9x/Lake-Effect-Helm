@@ -57,6 +57,7 @@ export const NOTIFICATION_EVENTS = [
   'export.requested', 'export.rendered', 'export.downloaded', 'export.revoked',
   'secret.revealed', 'access.denied', 'expiration.warning',
   'integration.failed', 'key.rotated', 'task.assigned', 'task.overdue',
+  'system.disk_low',
 ] as const;
 
 export function toDestination(row: DestinationRow): NotificationDestination {
@@ -105,12 +106,6 @@ export function toDelivery(row: DeliveryRow): NotificationDelivery {
 export async function listNotificationDestinations(tx: HelmTx): Promise<NotificationDestination[]> {
   const rows = await tx<DestinationRow[]>`SELECT * FROM helm.webhook_endpoints()`;
   return rows.map(toDestination);
-}
-
-/** The most recent deliveries, newest first. */
-export async function listRecentDeliveries(tx: HelmTx, limit = 20): Promise<NotificationDelivery[]> {
-  const rows = await tx<DeliveryRow[]>`SELECT * FROM helm.recent_notifications(${limit})`;
-  return rows.map(toDelivery);
 }
 
 /** How many rows of the delivery log one side of the archive shows at most. */

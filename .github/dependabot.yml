@@ -26,6 +26,11 @@ updates:
         patterns: ['react', 'react-dom', '@types/react', '@types/react-dom', 'next']
       radix:
         patterns: ['@radix-ui/*']
+      # Tiptap's packages must stay on one version: StarterKit pulls in core
+      # and twenty extensions by caret range, so bumping one package alone
+      # leaves the editor on two versions at once.
+      tiptap:
+        patterns: ['@tiptap/*']
       tooling:
         patterns: ['typescript', 'vitest', '@vitest/*', 'esbuild', 'drizzle-kit', 'tailwindcss', '@tailwindcss/*', 'postcss']
       # Anything that reaches a running server, together.

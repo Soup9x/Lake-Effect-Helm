@@ -12,7 +12,7 @@ export interface AdminSection {
   /** Shorter, for the sub-navigation. */
   short: string;
   detail: string;
-  icon: 'general' | 'people' | 'security' | 'email' | 'integrations' | 'backups' | 'automation' | 'audit' | 'types' | 'extensions' | 'updates' | 'mobile';
+  icon: 'general' | 'people' | 'security' | 'email' | 'integrations' | 'backups' | 'automation' | 'audit' | 'types' | 'extensions' | 'updates' | 'mobile' | 'disk';
 }
 
 export const ADMIN_SECTIONS: readonly AdminSection[] = [
@@ -43,6 +43,10 @@ export const ADMIN_SECTIONS: readonly AdminSection[] = [
   {
     href: '/settings/backups', title: 'Backups', short: 'Backups', icon: 'backups',
     detail: 'Where backups are written, how long they are kept, and the restore rehearsal.',
+  },
+  {
+    href: '/settings/disk', title: 'Disk space', short: 'Disk space', icon: 'disk',
+    detail: 'How much room is left on the server Helm runs on, and when to warn that it is running out.',
   },
   {
     href: '/settings/updates', title: 'Updates', short: 'Updates', icon: 'updates',

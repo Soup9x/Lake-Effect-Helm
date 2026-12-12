@@ -2,7 +2,7 @@
  * The dashboard's widget catalogue.
  *
  * WIDGET_KEYS must match helm.dashboard_layout_valid(), last redefined in
- * db/sql/1470_network_map_widget.sql. Two copies of one list is a cost paid
+ * db/sql/1510_host_disk.sql. Two copies of one list is a cost paid
  * deliberately: the database refuses an unknown key so a malformed layout is
  * never stored, and the interface needs the titles anyway. The test in
  * tests/integration/workspace.test.ts asserts the two lists agree, so adding a
@@ -26,6 +26,7 @@ export const WIDGET_KEYS = [
   'sentinelone_threats',
   'device_lifecycle',
   'network_map',
+  'host_disk',
 ] as const;
 
 /** The most widgets a layout may hold; the same ceiling the database enforces. */
@@ -124,6 +125,11 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
     key: 'network_map',
     title: 'Network hive',
     description: 'A living honeycomb of every client and site: cells glow with health, devices drift over them. Click to fly in.',
+  },
+  host_disk: {
+    key: 'host_disk',
+    title: 'Server disk space',
+    description: 'How much room is left on the server Helm runs on, with a warning when it runs low. Administrators only.',
   },
 };
 

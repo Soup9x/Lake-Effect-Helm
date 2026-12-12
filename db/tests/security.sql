@@ -559,7 +559,9 @@ ROLLBACK;
 
 BEGIN;
 SELECT helm_test.ctx(:t1, :u_admin1);
-UPDATE app_user SET disabled_at = now() WHERE id = :u_tech1;
+-- Through the fixture helper: since 1540 helm_app may not write disabled_at
+-- itself (section 54).
+SELECT helm_test.disable_user(:u_tech1);
 SELECT helm_test.check_raises('a disabled user cannot open a session in any tenant',
   format('SELECT helm.set_session_context(%L, %L)', :t1, :u_tech1));
 ROLLBACK;
@@ -952,17 +954,19 @@ SELECT helm_test.check('health is one of exactly three values',
 SELECT helm_test.check('a green client has nothing to explain',
   NOT EXISTS (
     SELECT 1 FROM v_client_health
-    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0)));
+    WHERE health = 'green' AND (expired_count > 0 OR critical_count > 0 OR warning_count > 0
+                                OR threat_count > 0 OR quiet_device_count > 0)));
 -- The severity thresholds are helm.expiration_severity()'s, not a second copy.
 -- Asserted by agreement rather than by reading the view definition: if someone
 -- inlines their own CASE over days-remaining, these stop matching.
-SELECT helm_test.check('red means the expiration dashboard says expired or critical',
+-- 1550: an unresolved SentinelOne threat is the other way to be red.
+SELECT helm_test.check('red means expired/critical on the expiration dashboard, or a threat',
   NOT EXISTS (
     SELECT 1 FROM v_client_health h
-    WHERE (h.health = 'red') <> EXISTS (
+    WHERE (h.health = 'red') <> (h.threat_count > 0 OR EXISTS (
       SELECT 1 FROM v_expiration_dashboard e
       WHERE e.organization_id = h.organization_id
-        AND e.severity IN ('expired', 'critical'))));
+        AND e.severity IN ('expired', 'critical')))));
 SELECT helm_test.check('the hover text names at most three things',
   NOT EXISTS (SELECT 1 FROM v_client_health WHERE array_length(reasons, 1) > 3));
 ROLLBACK;
@@ -4144,6 +4148,85 @@ SELECT helm_test.ctx(:t1, :u_tech1);
 SELECT helm_test.check_raises('a technician cannot reset anybody''s',
   format($$SELECT helm.reset_local_totp(%L)$$, :u_admin1));
 ROLLBACK;
+
+\echo ''
+\echo '== 54. Functions, a person''s row and the worker''s jobs are granted, not assumed (1540) =='
+-- (a) PUBLIC EXECUTE. 0220's per-schema "revoke from PUBLIC" was a no-op, so
+--     every function arrived executable by every role unless its migration
+--     remembered. Seven SECURITY DEFINER functions had not. A definer function
+--     carries its owner's privileges, so PUBLIC on one is a grant to every
+--     login, helm_auth and helm_auditor included.
+SELECT helm_test.check('no SECURITY DEFINER function in helm is executable by PUBLIC',
+  NOT EXISTS (
+    SELECT 1 FROM pg_proc p JOIN pg_namespace n ON n.oid = p.pronamespace
+    WHERE n.nspname = 'helm' AND p.prosecdef
+      AND has_function_privilege('public', p.oid, 'EXECUTE')));
+SELECT helm_test.check('helm_auth cannot claim outbound notifications (endpoint secrets, wrapped keys)',
+  NOT has_function_privilege('helm_auth', 'helm.claim_notifications(integer)', 'EXECUTE'));
+SELECT helm_test.check('...and neither can the web tier: that is the worker''s job',
+  NOT has_function_privilege('helm_app', 'helm.claim_notifications(integer)', 'EXECUTE'));
+SELECT helm_test.check('helm_auditor cannot list webhook endpoints or UniFi mappings',
+  NOT has_function_privilege('helm_auditor', 'helm.webhook_endpoints()', 'EXECUTE')
+  AND NOT has_function_privilege('helm_auditor', 'helm.unifi_mappings()', 'EXECUTE'));
+
+-- The other direction, and the reason the default is now "nobody": every
+-- helper a policy, constraint, default or view calls is executable by the
+-- roles that reach the table. A migration that adds one without a grant
+-- fails here rather than on the first page that reads the table.
+SELECT helm_test.check_function_grants();
+
+-- (b) app_user. The account page changes a person's own name, time zone and
+--     theme; nothing in the web tier writes any other column. The policy still
+--     decides WHICH rows (yours, or anyone's with user:write); the grant now
+--     decides which columns.
+BEGIN;
+SELECT helm_test.ctx(:t1, :u_admin1);
+UPDATE app_user SET name = 'Northwind Admin (renamed)', timezone = 'America/New_York',
+                    theme = 'dark', updated_at = now()
+WHERE id = :u_admin1;
+SELECT helm_test.check('your own name, time zone and theme are still yours to change',
+  (SELECT name = 'Northwind Admin (renamed)' AND theme = 'dark'
+   FROM app_user WHERE id = :u_admin1));
+SELECT helm_test.check_raises('not your own email',
+  format($$UPDATE app_user SET email = 'someone-else@northwind.test' WHERE id = %L$$, :u_admin1));
+SELECT helm_test.check_raises('not your own platform-admin flag',
+  format($$UPDATE app_user SET is_platform_admin = true WHERE id = %L$$, :u_admin1));
+SELECT helm_test.check_raises('not a colleague''s email, even holding user:write',
+  format($$UPDATE app_user SET email = 'redirected@evil.test' WHERE id = %L$$, :u_tech1));
+SELECT helm_test.check_raises('not whether a colleague is disabled',
+  format($$UPDATE app_user SET disabled_at = now() WHERE id = %L$$, :u_tech1));
+SELECT helm_test.check_raises('no new people by INSERT (invitations go through upsert_invitee)',
+  $$INSERT INTO app_user (email, name) VALUES ('new@northwind.test', 'New')$$);
+SELECT helm_test.check_raises('and none removed by DELETE',
+  format($$DELETE FROM app_user WHERE id = %L$$, :u_tech1));
+ROLLBACK;
+
+-- (c) The worker's functions. helm_worker is a member of helm_app, so anything
+--     granted to helm_app is reachable from an HTTP request as well. These
+--     three only the worker calls.
+--     (Calling finish_export_render with a made-up id raises either way, so
+--     that one is checked by privilege, not by calling it.)
+SELECT helm_test.check('the web tier cannot record where an export''s file is',
+  NOT has_function_privilege('helm_app',
+    'helm.finish_export_render(uuid, export_status, text, bigint, bytea, text, integer, integer, jsonb, text)',
+    'EXECUTE'));
+BEGIN;
+SELECT helm_test.ctx(:t1, :u_admin1);
+SELECT helm_test.check_raises('...nor expire exports',
+  $$SELECT * FROM helm.expire_exports()$$);
+SELECT helm_test.check_raises('...nor claim a UniFi poll',
+  $$SELECT helm.claim_unifi_poll(gen_random_uuid(), 60)$$);
+ROLLBACK;
+SELECT helm_test.check('...all three are the worker''s',
+  has_function_privilege('helm_worker',
+    'helm.finish_export_render(uuid, export_status, text, bigint, bytea, text, integer, integer, jsonb, text)',
+    'EXECUTE')
+  AND has_function_privilege('helm_worker', 'helm.expire_exports()', 'EXECUTE')
+  AND has_function_privilege('helm_worker', 'helm.claim_unifi_poll(uuid, integer)', 'EXECUTE'));
+SELECT helm_test.check('the UniFi webhook receiver (web tier) still records threats',
+  has_function_privilege('helm_app',
+    'helm.record_network_threat(uuid, uuid, uuid, text, text, text, timestamptz, uuid, bytea, bytea, bytea, bytea, text)',
+    'EXECUTE'));
 
 \echo '== All security assertions passed =='
 

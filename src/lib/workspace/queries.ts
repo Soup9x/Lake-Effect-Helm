@@ -19,6 +19,8 @@ export interface FavoriteClient {
   expiredCount: number;
   criticalCount: number;
   warningCount: number;
+  threatCount: number;
+  quietDeviceCount: number;
   reasons: string[] | null;
 }
 
@@ -37,6 +39,7 @@ export async function listFavorites(tx: HelmTx): Promise<FavoriteClient[]> {
     {
       organization_id: string; name: string; health: string;
       expired_count: number; critical_count: number; warning_count: number;
+      threat_count: number; quiet_device_count: number;
       reasons: string[] | null;
     }[]
   >`
@@ -45,6 +48,8 @@ export async function listFavorites(tx: HelmTx): Promise<FavoriteClient[]> {
            coalesce(h.expired_count, 0)  AS expired_count,
            coalesce(h.critical_count, 0) AS critical_count,
            coalesce(h.warning_count, 0)  AS warning_count,
+           coalesce(h.threat_count, 0)   AS threat_count,
+           coalesce(h.quiet_device_count, 0) AS quiet_device_count,
            h.reasons
     FROM user_favorite f
     JOIN organization o ON o.id = f.organization_id
@@ -59,6 +64,8 @@ export async function listFavorites(tx: HelmTx): Promise<FavoriteClient[]> {
     expiredCount: r.expired_count,
     criticalCount: r.critical_count,
     warningCount: r.warning_count,
+    threatCount: r.threat_count,
+    quietDeviceCount: r.quiet_device_count,
     reasons: r.reasons,
   }));
 }

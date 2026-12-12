@@ -7,7 +7,11 @@
  *                 the sign-in.
  *   ONLY OURS     a client's Microsoft 365 connection is refused.
  *   SAYS WHY      a mailbox Microsoft does not have, an app without Mail.Send,
- *                 and a removed connection are each recorded on the row.
+ *                 a sign-in Microsoft will not accept even when renewed, and a
+ *                 removed connection are each recorded on the row; a busy
+ *                 Graph leaves the message for the next round.
+ *   RENEWS        a token that lapses partway through a batch is renewed once,
+ *                 opening the secret again through the audited path.
  *   SWITCHES      saving the relay goes back to it; choosing Microsoft 365
  *                 again leaves the relay's fields where they were.
  *   WHO MAY       tenant:write.
@@ -126,7 +130,7 @@ beforeAll(async () => {
   resetServices();
   setKekProvider(h.kek);
   useSessionResolver(async () => currentUser);
-  useGraphTransport(graph.transport());
+  useGraphTransport(graph.transport(), graph.wait);
   await h.keys.provision(IDS.tenant1, IDS.admin1, { reason: 'email via Microsoft 365 tests' });
   process.env.HELM_PUBLIC_URL = 'https://helm.northwind.test';
 }, 180_000);
@@ -176,6 +180,28 @@ describe('sending through Microsoft 365', () => {
     expect(await setting()).toMatchObject({ lastSendOk: true });
   });
 
+  it('signs in again when the token lapses partway through a batch, opening the secret each time', async () => {
+    graph.tenants.set('northwind.onmicrosoft.com', northwindTenant());
+    const connectionId = await connect(IDS.orgInternal, 'northwind.onmicrosoft.com');
+    await chooseGraph(connectionId);
+    await inviteByLink('new-lapse-1@northwind.test');
+    await inviteByLink('new-lapse-2@northwind.test');
+    graph.expireTokensOn('/v1.0/users/');
+    const before = graph.signIns;
+
+    expect(await deliver()).toMatchObject({ sent: 2, failed: 0 });
+    expect(graph.sent.map((m) => m.message.toRecipients[0]!.emailAddress.address).sort())
+      .toEqual(['new-lapse-1@northwind.test', 'new-lapse-2@northwind.test']);
+    // The batch's own sign-in, and one more after the lapse.
+    expect(graph.signIns - before).toBe(2);
+    const [reveals] = await su((sql) => sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM audit_log
+      WHERE action = 'secret.revealed' AND entity_id = (
+        SELECT (credential_secret_ids ->> 'client_secret')::uuid
+        FROM integration_connection WHERE id = ${connectionId}::uuid)`);
+    expect(reveals!.n).toBe(2);
+  });
+
   it('refuses a client’s Microsoft 365 connection', async () => {
     const acme = await connect(IDS.orgAcme, 'acmecorp.onmicrosoft.com');
     const response = await chooseGraph(acme);
@@ -202,6 +228,31 @@ describe('says why', () => {
     await inviteByLink('new-noperm@northwind.test');
     await deliver();
     expect((await emailRow('new-noperm@northwind.test'))!.last_error).toMatch(/Mail\.Send/);
+  });
+
+  it('when Microsoft will not accept the app’s sign-in, even after signing in again', async () => {
+    graph.tenants.set('northwind.onmicrosoft.com', northwindTenant());
+    await chooseGraph(await connect(IDS.orgInternal, 'northwind.onmicrosoft.com'));
+    await inviteByLink('new-lapsed@northwind.test');
+    graph.expireTokensOn('/v1.0/users/');
+    graph.expireTokensOn('/v1.0/users/');
+    expect(await deliver()).toMatchObject({ failed: 1 });
+    const row = await emailRow('new-lapsed@northwind.test');
+    expect(row).toMatchObject({ status: 'failed' });
+    expect(row!.last_error).toMatch(/did not accept the app's sign-in when sending as helm@northwind\.test/);
+    expect(graph.sent).toHaveLength(0);
+  });
+
+  it('when Microsoft is too busy, leaving the message for the next round rather than waiting', async () => {
+    graph.tenants.set('northwind.onmicrosoft.com', northwindTenant());
+    await chooseGraph(await connect(IDS.orgInternal, 'northwind.onmicrosoft.com'));
+    await inviteByLink('new-busy@northwind.test');
+    graph.throttle('/v1.0/users/', { retryAfter: '30' });
+    expect(await deliver()).toMatchObject({ failed: 1 });
+    expect(graph.waits).toEqual([]);
+    const row = await emailRow('new-busy@northwind.test');
+    expect(row).toMatchObject({ status: 'pending' });
+    expect(row!.last_error).toMatch(/answered 429 to sendMail/);
   });
 
   it('when the connection it used has been removed', async () => {

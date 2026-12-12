@@ -42,7 +42,7 @@ because that file means `deploy/init-secrets.sh` provisioned a real deployment
 there. CI runs the same commands against a `postgres:16-alpine` service.
 
 Integration files run one at a time (`fileParallelism: false` in
-`vitest.config.ts`), because each file rebuilds the same database in its
+`vitest.config.mts`), because each file rebuilds the same database in its
 `beforeAll`. Inside a file, tests run in order and may build on each other's
 rows, so read a file's `beforeAll` and `beforeEach` before adding to it.
 
@@ -123,6 +123,14 @@ the test that existed at the time.
    `DO $$ … RAISE EXCEPTION` at the end of a migration proves the object
    exists with the right shape. A test as the real role proves it does what it
    is for.
+
+8. **A new function gets an explicit grant.** Since `1540` nothing is
+   executable by PUBLIC by default, small helpers included. A helper that a
+   policy, CHECK constraint, default or view calls needs `GRANT EXECUTE` to
+   `helm_app` (and `helm_auditor` where it reads the table), or the first query
+   that touches the table fails with "permission denied for function".
+   `helm_test.check_function_grants()` in `security.sql` §54 names any such
+   helper before that happens.
 
 ## 4. Gaps, in priority order
 

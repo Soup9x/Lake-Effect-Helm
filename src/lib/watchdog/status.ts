@@ -17,6 +17,10 @@ import type { HelmTx } from '../db/client';
 import { db } from '../db/client';
 import { providerLabel } from '../homarr/board';
 import { WORKER_STALE_MS } from '../integrations/worker-liveness';
+import {
+  combineSources, DEFAULT_LIMITS, diskName, diskState, formatBytes, freePercent,
+  type DiskLimits, type DiskSource,
+} from '../system/disk';
 
 const ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789';
 const TOKEN_PATTERN = /^(helm_wd_[A-Za-z0-9]{8})\.([A-Za-z0-9_-]{32,64})$/;
@@ -123,6 +127,9 @@ export interface WatchdogFacts {
     dueAt: string | null;
     runningSince: string | null;
   }[];
+  /** 1510: what the worker and the backup service last measured. Absent before 1510. */
+  disks?: DiskSource[];
+  diskLimits?: DiskLimits;
 }
 
 /**
@@ -153,7 +160,8 @@ export const SYNC_FAILURES = 3;
 
 export type ProblemCode =
   | 'worker_never' | 'worker_silent' | 'job_stuck' | 'job_waiting' | 'job_locked_out'
-  | 'sync_late' | 'sync_stuck' | 'sync_failing';
+  | 'sync_late' | 'sync_stuck' | 'sync_failing'
+  | 'disk_low' | 'disk_critical';
 
 export interface Problem {
   code: ProblemCode;
@@ -173,6 +181,8 @@ export interface WatchdogAnswer {
     jobs: { name: string; phase: string; minutes: number }[];
   } | null;
   syncs: { provider: string; connections: number; lateMinutes: number; failing: number }[];
+  /** 1510. Sizes only; what each disk holds in Helm's words. */
+  disks: { holds: string[]; freeBytes: number; totalBytes: number; freePercent: number; state: string }[];
 }
 
 const minutes = (ms: number) => Math.max(0, Math.round(ms / 60_000));
@@ -271,12 +281,39 @@ export function assessWatchdog(facts: WatchdogFacts): WatchdogAnswer {
     }
   }
 
+  // 1510. Free space on the server. A measurement older than two hours is
+  // not shown at all (record_host_disk and watchdog_status keep every source's
+  // latest); a silent worker is already its own problem above.
+  const limits = facts.diskLimits ?? DEFAULT_LIMITS;
+  const fresh = (facts.disks ?? []).filter((s) => now - Date.parse(s.measuredAt) <= 2 * 60 * 60_000);
+  const disks: WatchdogAnswer['disks'] = [];
+  for (const disk of combineSources(fresh)) {
+    const state = diskState(disk, limits);
+    const pct = freePercent(disk);
+    disks.push({
+      holds: disk.holds, freeBytes: disk.freeBytes, totalBytes: disk.totalBytes,
+      freePercent: Math.round(pct * 10) / 10, state,
+    });
+    if (state === 'ok') continue;
+    const words = `${formatBytes(disk.freeBytes)} free of ${formatBytes(disk.totalBytes)} (${pct.toFixed(pct < 10 ? 1 : 0)}%)`;
+    problems.push(state === 'critical'
+      ? {
+          code: 'disk_critical', severity: 'critical',
+          message: `The Helm server is almost out of disk space: ${words} on the ${diskName(disk).toLowerCase()} disk. Helm will stop working when it is full.`,
+        }
+      : {
+          code: 'disk_low', severity: 'warning',
+          message: `The Helm server is low on disk space: ${words} on the ${diskName(disk).toLowerCase()} disk.`,
+        });
+  }
+
   return {
     status: problems.length ? 'problem' : 'ok',
     checkedAt: facts.now,
     problems,
     worker,
     syncs,
+    disks,
   };
 }
 

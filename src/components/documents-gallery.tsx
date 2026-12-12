@@ -37,6 +37,8 @@ import {
   THUMBNAIL_EDGE, TILE_MIN_REM, TILE_SIZES, fileLabel, fitWithin, galleryItems, imagesOf, parseLayout,
   parseTileSize, step, tileHref, type DocumentsLayout, type GalleryItem, type GallerySource,
 } from '@/lib/ui/document-gallery';
+import { isPdf } from '@/lib/ui/pdf';
+import { pdfThumbnail } from '@/lib/ui/pdfjs-client';
 import { FilterToolbar } from './shell/filter-toolbar';
 import { Badge } from './ui/badge';
 import { EmptyState } from './app-shell';
@@ -189,13 +191,18 @@ async function scaleDown(blob: Blob): Promise<Blob> {
   }
 }
 
-function loadThumbnail(id: string): Promise<string | null> {
+function loadThumbnail(id: string, pdf = false): Promise<string | null> {
   let pending = thumbnails.get(id);
   if (!pending) {
     pending = slot(async () => {
       const response = await fetch(`/api/documents/${id}/download`, { credentials: 'same-origin' });
       if (!response.ok) return null;
       const original = await response.blob();
+      // A PDF's preview is its first page, drawn by pdf.js (the viewer's copy).
+      if (pdf) {
+        const page = await pdfThumbnail(original, THUMBNAIL_EDGE);
+        return page ? URL.createObjectURL(page) : null;
+      }
       const scaled = await scaleDown(original).catch(() => original);
       return URL.createObjectURL(scaled);
     }).catch(() => null);
@@ -207,7 +214,7 @@ function loadThumbnail(id: string): Promise<string | null> {
 }
 
 /** The thumbnail URL once the element has been on screen; null until then. */
-function useThumbnail(id: string, enabled: boolean) {
+function useThumbnail(id: string, enabled: boolean, pdf = false) {
   const ref = useRef<HTMLDivElement>(null);
   const [url, setUrl] = useState<string | null>(null);
   const [state, setState] = useState<'idle' | 'loading' | 'done' | 'failed'>('idle');
@@ -219,7 +226,7 @@ function useThumbnail(id: string, enabled: boolean) {
     let cancelled = false;
     const start = () => {
       setState('loading');
-      void loadThumbnail(id).then((result) => {
+      void loadThumbnail(id, pdf).then((result) => {
         if (cancelled) return;
         setUrl(result);
         setState(result ? 'done' : 'failed');
@@ -243,7 +250,7 @@ function useThumbnail(id: string, enabled: boolean) {
       cancelled = true;
       observer.disconnect();
     };
-  }, [id, enabled]);
+  }, [id, enabled, pdf]);
 
   return { ref, url, state };
 }
@@ -410,6 +417,21 @@ function Tile({ item, onOpen }: { item: GalleryItem; onOpen?: (() => void) | und
     </div>
   );
 
+  if (item.kind === 'file' && isPdf(item.contentType, source.name)) {
+    // Opens in Helm's PDF viewer: the page's href is already the viewer's.
+    return (
+      <Link href={source.href ?? '#'} className={frame} title={`Open ${source.name}`}>
+        <div className="relative">
+          <Preview id={source.id} name={source.name} pdf />
+          <span className="absolute bottom-2 right-2 rounded bg-surface-raised px-1.5 py-0.5 text-[0.65rem] font-semibold tracking-wide text-ink-muted">
+            PDF
+          </span>
+        </div>
+        {caption}
+      </Link>
+    );
+  }
+
   if (item.kind === 'file') {
     // The server answers with Content-Disposition: attachment, so this never
     // navigates the tab; `download` only supplies a fallback name.
@@ -429,14 +451,25 @@ function Tile({ item, onOpen }: { item: GalleryItem; onOpen?: (() => void) | und
   );
 }
 
-function Preview({ id, name }: { id: string; name: string }) {
-  const { ref, url, state } = useThumbnail(id, true);
+function Preview({ id, name, pdf = false }: { id: string; name: string; pdf?: boolean }) {
+  const { ref, url, state } = useThumbnail(id, true, pdf);
   return (
     <div ref={ref} className="relative flex aspect-[4/3] w-full items-center justify-center overflow-hidden bg-surface-sunken">
       {url ? (
-        <img src={url} alt={name} className="size-full object-cover transition-transform group-hover:scale-[1.02]" />
+        <img
+          src={url}
+          alt={name}
+          className={cn(
+            'size-full transition-transform group-hover:scale-[1.02]',
+            // A page is shown whole, top first, on the tile's grey: a cropped
+            // middle of a letter says nothing about which letter it is.
+            pdf ? 'object-contain object-top p-2 drop-shadow-sm' : 'object-cover',
+          )}
+        />
       ) : state === 'failed' ? (
-        <ImageIcon className="size-10 text-ink-faint" aria-label="No preview" />
+        pdf
+          ? <FileText className="size-10 text-ink-faint" aria-label="No preview" />
+          : <ImageIcon className="size-10 text-ink-faint" aria-label="No preview" />
       ) : (
         <Loader2 className="size-5 animate-spin text-ink-faint" aria-label="Loading preview" />
       )}

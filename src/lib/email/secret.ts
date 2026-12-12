@@ -20,18 +20,10 @@
  *   that reason. See src/lib/auth/reset-delivery.ts.
  */
 import { openField, sealField, wipe, type Envelope, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+// The encryption context this DEK is bound to, distinct from the tenant, RADIUS,
+// OIDC and webhook ones. Kept in kek.ts so master key rotation re-derives it.
+import { smtpKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
-
-/**
- * The encryption context this DEK is bound to.
- *
- * Distinct from the tenant, RADIUS, OIDC and webhook contexts, so a wrapped DEK
- * copied between tables fails to unwrap rather than quietly working.
- */
-function smtpKeyContext(tenantId: string): EncryptionContext {
-  return { 'helm:purpose': 'smtp-relay-password', 'helm:tenant': tenantId };
-}
 
 /**
  * The AAD binding.

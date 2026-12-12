@@ -54,6 +54,12 @@ describe('clientIp', () => {
     expect(clientIp(withXff('6.6.6.6, 203.0.113.9, 172.18.0.1'))).toBe('203.0.113.9');
   });
 
+  it('takes the nearest entry, not the leftmost, when there are fewer entries than hops', () => {
+    vi.stubEnv('HELM_TRUSTED_PROXY_HOPS', '3');
+    // Only two entries: the caller's own claim, then what the nearest proxy saw.
+    expect(clientIp(withXff('6.6.6.6, 203.0.113.9'))).toBe('203.0.113.9');
+  });
+
   it('prefers the named edge header when one is configured', () => {
     vi.stubEnv('HELM_CLIENT_IP_HEADER', 'CF-Connecting-IP');
     expect(clientIp(withXff('6.6.6.6, 172.18.0.1', { 'cf-connecting-ip': '203.0.113.9' }))).toBe('203.0.113.9');

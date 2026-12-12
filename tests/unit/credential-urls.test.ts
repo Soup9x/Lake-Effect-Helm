@@ -46,6 +46,14 @@ describe('website match rules (1390)', () => {
     expect(m('([', 'regex', 'https://acme.com/')).toBeNull();
   });
 
+  it('a user name and password in the address do not make another host match (D5)', () => {
+    // Chromium reports a page reached through https://acme.com:x@evil.test/ with
+    // the userinfo still in it; the site is evil.test.
+    expect(m('^https://acme\\.com', 'regex', 'https://acme.com:x@evil.test/login')).toBeNull();
+    expect(m('https://portal.acme.com', 'starts_with', 'https://portal.acme.com:x@files.acme.com/login')).toBeNull();
+    expect(m('https://acme.com/login', 'exact', 'https://acme.com:x@acme.com/login')).toBe('host');
+  });
+
   it('never: listed, never matched', () => {
     expect(m('https://acme.com', 'never', 'https://acme.com/')).toBeNull();
   });

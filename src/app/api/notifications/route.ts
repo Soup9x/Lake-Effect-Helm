@@ -45,6 +45,7 @@ const EVENTS = [
   'key.rotated',
   'task.assigned',
   'task.overdue',
+  'system.disk_low',
 ] as const;
 
 const destinationSchema = z.object({

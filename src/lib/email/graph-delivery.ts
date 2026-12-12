@@ -4,8 +4,12 @@
  * The app registration is the one the MSP connected for its own organisation
  * under Microsoft 365 (0990). Its client secret is opened the way the sync
  * opens it — through the secret service, purpose 'integration', as the
- * tenant's sync identity (1010 says why that one) — so each batch of mail is
- * one audited access, and the plaintext lives only until the token is issued.
+ * tenant's sync identity (1010 says why that one) — so each sign-in is one
+ * audited access, and the plaintext lives only until the token is issued.
+ *
+ * A TOKEN LASTS ABOUT AN HOUR, and a long batch can outlast it. Graph then
+ * answers 401, nothing has been sent, and the session signs in again (opening
+ * the secret again, audited again) and repeats the message once.
  *
  * SIGNED IN LAZILY, on the first message of a batch. A batch is opened for any
  * tenant with something due, and a sign-in that fails should fail THAT message,
@@ -14,7 +18,7 @@
  */
 import { withTenant } from '../db/client';
 import { getSecretService } from '../services';
-import { fetchToken, GraphError, sendMail, type GraphTarget } from '../m365/client';
+import { fetchToken, GraphError, GraphSession, sendMail, type GraphTarget } from '../m365/client';
 import { EmailTransportError } from './transport';
 import type { OutgoingMail, WorkerActor } from './sender';
 
@@ -25,7 +29,7 @@ interface ConnectionRow {
 }
 
 export class GraphDelivery {
-  private session: { target: GraphTarget; token: string } | null = null;
+  private session: GraphSession | null = null;
 
   constructor(
     /** The tenant's sync identity; null when the tenant has none. */
@@ -34,7 +38,7 @@ export class GraphDelivery {
     readonly from: string,
   ) {}
 
-  private async signIn(): Promise<{ target: GraphTarget; token: string }> {
+  private async open(): Promise<GraphSession> {
     if (this.session) return this.session;
     if (!this.connectionId) {
       throw new EmailTransportError(
@@ -69,26 +73,29 @@ export class GraphDelivery {
       );
     }
 
-    const revealed = await getSecretService().reveal(actor, row.client_secret_id, {
-      purpose: 'integration',
-      role: 'worker',
-      reason: 'Email through Microsoft 365',
+    // The secret is not kept between sign-ins: sendMail needs only the token.
+    const target: GraphTarget = { tenant: row.tenant, clientId: row.client_id, clientSecret: '' };
+    const secretId = row.client_secret_id;
+    const session = new GraphSession(target, async () => {
+      const revealed = await getSecretService().reveal(actor, secretId, {
+        purpose: 'integration',
+        role: 'worker',
+        reason: 'Email through Microsoft 365',
+      });
+      try {
+        return await fetchToken({ ...target, clientSecret: revealed.value.expose() });
+      } finally {
+        revealed.value.dispose();
+      }
     });
-    try {
-      const target: GraphTarget = { tenant: row.tenant, clientId: row.client_id, clientSecret: revealed.value.expose() };
-      const token = await fetchToken(target);
-      // The secret is not kept past the sign-in: sendMail needs only the token.
-      this.session = { target: { tenant: row.tenant, clientId: row.client_id, clientSecret: '' }, token };
-      return this.session;
-    } finally {
-      revealed.value.dispose();
-    }
+    await session.token();
+    this.session = session;
+    return session;
   }
 
   async send(mail: OutgoingMail): Promise<void> {
     try {
-      const { target, token } = await this.signIn();
-      await sendMail(target, token, this.from, mail);
+      await sendMail(await this.open(), this.from, mail);
     } catch (error) {
       throw asTransportError(error);
     }

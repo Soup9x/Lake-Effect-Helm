@@ -26,7 +26,7 @@ import { useCallback, useEffect, useMemo, useState, useTransition } from 'react'
 import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
-  ArchiveRestore, CheckCircle2, CopyPlus, ExternalLink, EyeOff, FolderInput, KeyRound, Lock, Pencil,
+  ArchiveRestore, CheckCircle2, CopyPlus, Download, ExternalLink, EyeOff, FolderInput, KeyRound, Lock, Pencil,
   Trash2, X,
 } from 'lucide-react';
 import { BulkBar, type BulkTarget } from '../bulk-bar';
@@ -69,6 +69,12 @@ export interface CategoryRecord {
   name: string;
   /** Where the name links. Omitted for rows with no detail page yet. */
   href?: string | undefined;
+  /**
+   * An uploaded file's raw bytes. Present on file rows: the menu offers
+   * Download (instead of Edit, which a file never had), and the name can link
+   * to the PDF viewer while the file stays one click from the disk.
+   */
+  downloadHref?: string | undefined;
   /** A line under the name: a contact's tags. Matched by the filter too. */
   subtext?: string | null | undefined;
   /** Username, email, city — whatever the second column means here. */
@@ -349,7 +355,10 @@ export function CategoryGrid({
     }
     return [
       // A row whose edit is a dialog links its name to its page instead.
-      ...(canWrite && record.href && !record.editContact && !record.editSite
+      ...(record.downloadHref
+        ? [{ label: 'Download', icon: Download, href: record.downloadHref, download: record.name }]
+        : []),
+      ...(canWrite && record.href && !record.downloadHref && !record.editContact && !record.editSite
         ? [{ label: 'Edit', icon: Pencil, href: record.href }]
         : []),
       // A contact has no page of its own; its edit is a dialog (0790).

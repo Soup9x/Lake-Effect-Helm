@@ -18,8 +18,11 @@ import { join } from 'node:path';
 import postgres from 'postgres';
 import { nextRun } from '../src/lib/backups/cron';
 import { openSet, performBackup, performVerify, type Destination } from '../src/lib/backups/runner';
+import { backupDiskPaths, measureDisks } from '../src/lib/system/disk';
 
 const TICK_MS = 30_000;
+/** How often the backups folder's disk is measured for Administration → Disk space (1510). */
+const DISK_EVERY_MS = 5 * 60_000;
 const VOLUMES: Record<string, string> = {
   'helm-documents': process.env.HELM_DOCUMENT_DIR ?? '/var/lib/helm/documents',
   'helm-passphrases': process.env.HELM_PASSPHRASE_DIR ?? '/var/lib/helm/passphrases',
@@ -98,10 +101,13 @@ async function main(): Promise<void> {
         `;
       } else {
         const out = await performVerify({ databaseUrl: adminUrl(), adminUrl: adminUrl(), passphrase: await passphrase(), destination, volumes: {}, log: say });
+        // Helm being unable to open the restore is the worse news, so it is
+        // the error shown when both are wrong.
+        const error = out.ok ? null : !out.access.ok ? out.access.detail : 'restored row counts do not match the live database';
         await sql`
           UPDATE backup_run SET status = ${out.ok ? 'succeeded' : 'failed'}, finished_at = now(), destination = ${s.destination_kind},
-            location = ${out.set}, detail = ${sql.json({ counts: out.counts, log: lines })},
-            error = ${out.ok ? null : 'restored row counts do not match the live database'}
+            location = ${out.set}, detail = ${sql.json({ counts: out.counts, access: { ok: out.access.ok, detail: out.access.detail }, log: lines })},
+            error = ${error}
           WHERE id = ${id}::uuid
         `;
       }
@@ -127,12 +133,27 @@ async function main(): Promise<void> {
   let lastScheduled: Date | null = (await sql<{ t: Date | null }[]>`
     SELECT max(started_at) AS t FROM backup_run WHERE kind = 'backup' AND trigger = 'schedule'
   `)[0]?.t ?? null;
+  // In UTC, like `today` below: the database's own time zone would make a
+  // restart late in a UTC day look like a different day, and rehearse twice.
   let lastVerifyDay: string | null = (await sql<{ d: string | null }[]>`
-    SELECT to_char(max(started_at), 'YYYY-MM-DD') AS d FROM backup_run WHERE kind = 'verify' AND trigger = 'schedule'
+    SELECT to_char(max(started_at) AT TIME ZONE 'UTC', 'YYYY-MM-DD') AS d FROM backup_run WHERE kind = 'verify' AND trigger = 'schedule'
   `)[0]?.d ?? null;
   const bootedAt = new Date();
+  let diskMeasuredAt = 0;
 
   for (;;) {
+    // 1510. The backups folder is a plain host folder, maybe on its own disk,
+    // and only this service can see it. Before the work, so a long backup
+    // does not leave the figure stale; never fatal.
+    if (Date.now() - diskMeasuredAt >= DISK_EVERY_MS) {
+      diskMeasuredAt = Date.now();
+      try {
+        const disks = await measureDisks(backupDiskPaths());
+        await sql`SELECT helm.record_host_disk('backup', ${sql.json(disks as never)}, NULL)`;
+      } catch (error) {
+        log('disk space not recorded', { error: (error as Error).message });
+      }
+    }
     try {
       // 1. Requests from Settings, oldest first.
       const [requested] = await sql<{ id: string; kind: 'backup' | 'verify' }[]>`

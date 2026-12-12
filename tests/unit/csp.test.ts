@@ -22,6 +22,8 @@ describe('the Content Security Policy', () => {
     expect(policy).toContain("form-action 'self'");
     expect(policy).toContain("frame-ancestors 'none'");
     expect(policy).toContain("object-src 'none'");
+    // The PDF viewer's pdf.js worker, from /pdfjs/ on Helm and nowhere else.
+    expect(policy).toContain("worker-src 'self'");
     expect(policy).toContain("base-uri 'self'");
     expect(policy).not.toMatch(/https?:|\*/);
   });

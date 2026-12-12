@@ -31,6 +31,8 @@ interface OrganizationQueryRow {
   expired_count: number;
   critical_count: number;
   warning_count: number;
+  threat_count: number;
+  quiet_device_count: number;
   reasons: string[] | null;
 }
 
@@ -42,7 +44,8 @@ interface OrganizationQueryRow {
  * cannot see contributes nothing anywhere, and there is no join fan-out to get
  * the asset count wrong.
  *
- * Health comes from v_client_health, which aggregates v_expiration_dashboard.
+ * Health comes from v_client_health: expirations, SentinelOne threats and
+ * devices not checking in (1550).
  *
  * ARCHIVED CLIENTS are absent by default and reachable by a filter, never
  * deleted. `?archived=1` shows only them, which is also the only place they can
@@ -95,6 +98,8 @@ export default async function OrganizationsPage({
         coalesce(h.expired_count, 0) AS expired_count,
         coalesce(h.critical_count, 0) AS critical_count,
         coalesce(h.warning_count, 0) AS warning_count,
+        coalesce(h.threat_count, 0) AS threat_count,
+        coalesce(h.quiet_device_count, 0) AS quiet_device_count,
         h.reasons
       FROM organization o
       LEFT JOIN v_client_health h ON h.organization_id = o.id
@@ -149,6 +154,8 @@ export default async function OrganizationsPage({
       expiredCount: org.expired_count,
       criticalCount: org.critical_count,
       warningCount: org.warning_count,
+      threatCount: org.threat_count,
+      quietDeviceCount: org.quiet_device_count,
       reasons: org.reasons,
     },
     pinned: pinned.has(org.id),

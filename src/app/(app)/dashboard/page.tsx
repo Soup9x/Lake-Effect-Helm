@@ -31,6 +31,8 @@ import { DeviceLifecycleWidget } from '@/components/widgets/device-lifecycle';
 import { loadLifecycleDevices, summarise } from '@/lib/lifecycle/queries';
 import { NetworkMapWidget } from '@/components/widgets/network-map';
 import { getNetworkMap } from '@/lib/workspace/network-map-data';
+import { HostDiskWidget } from '@/components/widgets/host-disk';
+import { readHostDisk } from '@/lib/system/disk';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -49,6 +51,7 @@ interface Counts {
 interface HealthRow {
   organization_id: string; name: string; health: string;
   expired_count: number; critical_count: number; warning_count: number;
+  threat_count: number; quiet_device_count: number;
   reasons: string[] | null;
 }
 
@@ -160,7 +163,8 @@ export default async function DashboardPage() {
       wants('client_health')
         ? tx<HealthRow[]>`
             SELECT h.organization_id, h.organization_name AS name, h.health,
-                   h.expired_count, h.critical_count, h.warning_count, h.reasons
+                   h.expired_count, h.critical_count, h.warning_count,
+                   h.threat_count, h.quiet_device_count, h.reasons
             FROM v_client_health h
           `
         : [],
@@ -233,6 +237,7 @@ export default async function DashboardPage() {
       : null;
     const canConfigureRmm = session.permissions.includes('integration:rmm:manage');
     const networkMap = wants('network_map') ? await getNetworkMap(tx) : null;
+    const hostDisk = wants('host_disk') ? await readHostDisk(tx) : null;
 
     // Not conditional on a widget: the strip is fixed, so this runs on every
     // load. Two counts out of one index scan over this actor's own steps.
@@ -242,7 +247,7 @@ export default async function DashboardPage() {
       layout, counts: countRow, favorites, recent, upcoming, activity, health,
       usage: usage[0], quickClients, mappings, tasks,
       integrations, devices, domains, warranties, unread, inbox, myTasks,
-      teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
+      teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap, hostDisk,
     };
   });
 
@@ -250,7 +255,7 @@ export default async function DashboardPage() {
     layout, counts, favorites, recent, upcoming, activity, health,
     usage, quickClients, mappings, tasks,
     integrations, devices, domains, warranties, unread, inbox, myTasks,
-    teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap,
+    teamDefault, sentinelOne, canConfigureRmm, lifecycle, networkMap, hostDisk,
   } = data;
   const expired = Number(counts?.expired ?? 0);
   const openTasks = tasks.open;
@@ -263,6 +268,8 @@ export default async function DashboardPage() {
     expiredCount: row.expired_count,
     criticalCount: row.critical_count,
     warningCount: row.warning_count,
+    threatCount: row.threat_count,
+    quietDeviceCount: row.quiet_device_count,
     reasons: row.reasons,
   }));
 
@@ -336,6 +343,8 @@ export default async function DashboardPage() {
           : null;
       case 'network_map':
         return networkMap ? <NetworkMapWidget data={networkMap} /> : null;
+      case 'host_disk':
+        return <HostDiskWidget view={hostDisk} />;
     }
   }
 

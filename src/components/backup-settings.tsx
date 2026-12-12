@@ -22,6 +22,8 @@ import { Button } from './ui/button';
 import { Badge } from './ui/badge';
 import { FieldHint, Input, Label, Select } from './ui/field';
 import { apiFetch } from '@/lib/ui/api';
+import { withStepUp } from '@/lib/ui/step-up';
+import { useStepUp } from './step-up-dialog';
 import { formatDateTime } from '@/lib/ui/format';
 import { formatBytes } from '@/lib/ui/documents';
 import { cronProblem, describeCron, nextRun } from '@/lib/backups/cron';
@@ -52,6 +54,9 @@ export function BackupSettingsCard({
   const [busy, setBusy] = useState<string | null>(null);
   const [error, setError] = useState<string | null>(null);
   const [saved, setSaved] = useState(false);
+  // Changing backups asks for the password again (1520): the database refuses
+  // with step_up_required and this opens the usual prompt, then saves again.
+  const stepUp = useStepUp();
 
   const set = <K extends keyof BackupSettings>(key: K, value: BackupSettings[K]) =>
     setForm((f) => ({ ...f, [key]: value }));
@@ -78,7 +83,7 @@ export function BackupSettingsCard({
   async function save() {
     setBusy('save'); setError(null); setSaved(false);
     try {
-      const result = await apiFetch<{ settings: BackupSettings }>('/api/tenant/backups', {
+      const result = await withStepUp(() => apiFetch<{ settings: BackupSettings }>('/api/tenant/backups', {
         method: 'PUT',
         json: {
           enabled: form.enabled,
@@ -94,7 +99,7 @@ export function BackupSettingsCard({
           includeVolumes: form.includeVolumes,
           verifyWeekday: form.verifyWeekday,
         },
-      });
+      }), stepUp.prompt);
       if (!result.ok) { setError(result.message); return; }
       setForm(result.value!.settings);
       setSaved(true);
@@ -211,7 +216,7 @@ export function BackupSettingsCard({
               <option value="">Never</option>
               {WEEKDAYS.map((d, i) => <option key={d} value={i}>Weekly, {d}</option>)}
             </Select>
-            <FieldHint>Restores the newest dump into a scratch database and compares row counts. An untested backup is a hope.</FieldHint>
+            <FieldHint>Restores the newest dump into a scratch database, checks Helm could open it, and compares row counts. An untested backup is a hope.</FieldHint>
           </div>
 
           <div className="sm:col-span-2">
@@ -291,8 +296,10 @@ export function BackupSettingsCard({
                     disabled={busy !== null || scheduleProblem !== null || (form.destinationKind === 's3' && !(form.s3Bucket ?? '').trim())}>
               {busy === 'save' && <Loader2 className="animate-spin" aria-hidden />} Save
             </Button>
+            <p className="self-center text-xs text-ink-muted">Saving a change asks for your password again.</p>
           </div>
         )}
+        {stepUp.dialog}
 
         {/* ------------------------------------------------------------ runs */}
         <div>

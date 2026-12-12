@@ -54,3 +54,6 @@ helm-master-key*
 # output, and committing one deployment's CA into the repository is confusing
 # at best.
 /helm-root.crt
+
+# pdf.js worker and data files, copied from node_modules by scripts/copy-pdfjs.mjs
+/public/pdfjs/

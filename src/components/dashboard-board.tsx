@@ -164,7 +164,7 @@ export function DashboardLayoutProvider({
     setTeam: (clear) => void setTeam(clear),
     failed, notice,
   };
-  return <DashboardContext.Provider value={value}>{children}</DashboardContext.Provider>;
+  return <DashboardContext value={value}>{children}</DashboardContext>;
 }
 
 /** The header button: Edit layout / Done. */

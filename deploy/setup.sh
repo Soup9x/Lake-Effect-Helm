@@ -755,7 +755,11 @@ updater() {
   local current answer default=y
   current=$(get_env HELM_WEB_UPDATES 2>/dev/null || true)
   if [ "$ASSUME_YES" -eq 1 ]; then
-    answer=${current:-on}
+    # Unattended: keep what .env says (an update run by the updater itself
+    # finds "on" there). With nothing there, leave it off: a root service that
+    # installs what is on GitHub is for a person to turn on, not a default.
+    answer=${current:-off}
+    [ -n "$current" ] || note "updates from Helm's Updates page stay off; run this script without --yes to turn them on"
   else
     info "Administrators can install a Helm update from Administration → Updates,"
     info "straight away or at a time they choose, after re-entering their password."

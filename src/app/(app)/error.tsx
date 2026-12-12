@@ -16,7 +16,13 @@
  * It catches errors THROWN DURING RENDER: inside a Server Component's body,
  * inside a Client Component's render, in an event handler that re-renders. The
  * segment is replaced with this, the rest of the shell (navigation, tenant
- * switcher) survives, and `reset()` re-renders without a full reload.
+ * switcher) survives, and `retry()` asks the server for the segment again
+ * without a full reload (Next 16.3; `reset()` only re-rendered what the
+ * browser already had, which does not help when a query failed).
+ *
+ * An error in the (app) layout itself is outside this boundary, because
+ * error.tsx does not wrap its own segment's layout: src/app/global-error.tsx
+ * catches that one.
  *
  * It does NOT catch a Server Component serialisation failure — "Functions
  * cannot be passed directly to Client Components". That is not thrown by a
@@ -34,10 +40,10 @@ import { Button } from '@/components/ui/button';
 
 export default function AppError({
   error,
-  reset,
+  retry,
 }: {
   error: Error & { digest?: string };
-  reset: () => void;
+  retry: () => void;
 }) {
   useEffect(() => {
     // The server logs the stack; the browser gets only a digest. Putting the
@@ -58,7 +64,7 @@ export default function AppError({
         <p className="font-mono text-xs text-ink-faint">reference {error.digest}</p>
       )}
       <div className="mt-2 flex items-center gap-2">
-        <Button onClick={reset}>Try again</Button>
+        <Button onClick={() => retry()}>Try again</Button>
         <Button variant="secondary" asChild>
           <Link href="/dashboard">Go to the dashboard</Link>
         </Button>

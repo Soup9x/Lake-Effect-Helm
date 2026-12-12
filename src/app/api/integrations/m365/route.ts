@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
-import { ENTRA_TENANT, GraphError, fetchToken, readOrganization } from '@/lib/m365/client';
+import { ENTRA_TENANT, GraphError, GraphSession, readOrganization } from '@/lib/m365/client';
 import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
 
 /**
@@ -79,8 +79,7 @@ export const PUT = tenantRoute(
     if (body.clientSecret) {
       try {
         const target = { tenant: body.tenant, clientId: body.clientId, clientSecret: body.clientSecret };
-        const token = await fetchToken(target);
-        tenantName = (await readOrganization(target, token)).displayName;
+        tenantName = (await readOrganization(new GraphSession(target))).displayName;
       } catch (error) {
         if (error instanceof GraphError) {
           throw ApiError.invalid(`${error.message}. Nothing was saved.`, {

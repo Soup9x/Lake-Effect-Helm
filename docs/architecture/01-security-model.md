@@ -701,6 +701,31 @@ The table says five roles' worth of the model; `helm_worker` is a member of
 Assertions at the end of `0220_grants.sql` verify each of these negatives at
 migration time rather than leaving them to a penetration test.
 
+**Functions are granted by name.** Since `1540` a function a migration creates
+is executable only by its owner until that migration grants it. Before, the
+default was PostgreSQL's own (PUBLIC may execute anything new), because the
+"revoke from PUBLIC" at the end of `0220` was per schema, and a per-schema entry
+can add to the global default but never take from it. Seven `SECURITY DEFINER`
+functions had been left executable by every role that way. The rules now:
+
+* A `SECURITY DEFINER` function is never executable by PUBLIC. It carries its
+  owner's privileges, so PUBLIC on one is a grant to every login.
+* A helper that a policy, CHECK constraint, column default, index or view calls
+  must be granted to the roles that reach the table, because PostgreSQL checks
+  EXECUTE as the querying role. `CREATE OR REPLACE` keeps existing grants;
+  `DROP` and `CREATE` starts from nothing.
+* A function only the worker calls is granted to `helm_worker`, not to
+  `helm_app`. `helm_worker` is a member of `helm_app`, so anything granted to
+  `helm_app` is also reachable from an HTTP request.
+
+`db/tests/security.sql` §54 fails on the first and second, and
+`db/tests/tamper.sql` Case 8 proves the check catches a forgotten grant.
+
+**Columns where the table is shared.** `helm_app` may update only `name`,
+`first_name`, `last_name`, `timezone`, `theme` and `updated_at` on `app_user`
+(`1540`). The account page writes nothing else; email, sign-in times and
+`disabled_at` are written by `helm_auth` or by `SECURITY DEFINER` functions.
+
 ### The migrating role is the exception, and it has to be
 
 Everything above is about roles that must NOT bypass RLS. The role that applies
@@ -733,19 +758,49 @@ around a known gap.
 ### 7.1 GUC-based RLS and SQL injection
 
 Session variables defend against **application logic errors** — a forgotten
-`WHERE`, a mis-scoped join, an ORM helper that ignores the tenant. They do not by
-themselves defend against an attacker who can execute arbitrary SQL, because such
-an attacker can issue their own `SET`.
+`WHERE`, a mis-scoped join, an ORM helper that ignores the tenant. They do not
+defend against an attacker who can execute arbitrary SQL as a runtime role, for
+two reasons:
 
-What raises the bar meaningfully: `set_session_context()` derives authority from
-the database, so injected SQL cannot invent a role or a scope — only re-assume
-one an actual member already holds. What does not: nothing here makes arbitrary
-SQL execution survivable.
+* **The settings can be overwritten.** `set_session_context()` writes ordinary
+  `helm.*` session settings, and a later `SET LOCAL` in the same transaction can
+  replace any of them: tenant, actor, organisation scope, permissions, step-up.
+  Every policy reads them back, `has_permission()` included, and so do the
+  `SECURITY DEFINER` functions, `reveal_secret()` and `audit()` among them. The
+  deep review of 2026-12-11 (D3) reproduced it: two `SET LOCAL` lines, and a
+  reveal in another tenant was granted and audited under that tenant's
+  administrator. (The header of `0030` claimed the worst an injected `SET` could
+  do was claim a rank. That was wrong; the comment on the function now says
+  so.)
+* **The actor is taken on trust.** `set_session_context()` checks that the
+  actor is an active member and derives role, scope and permissions from the
+  database, so the application cannot hand it an invented role. It cannot tell
+  whether that member is the one signed in, so injected SQL can open a context
+  as any member whose id it can find.
 
-Mitigations in force: parameterised queries everywhere (Drizzle), no `BYPASSRLS`,
-and the audited-function boundary around secrets (injection that sets
-`helm.role_rank = 100` still cannot read `secret_version`, because `helm_app` has
-no privilege on it at all).
+What still holds against injected SQL as `helm_app`:
+
+* `helm_app` has no privilege at all on `secret_version`, `auth_session`,
+  `auth_account` and the other sign-in tables (0220). Ciphertext comes out only
+  through `reveal_secret()`, and tokens not at all.
+* A granted reveal returns ciphertext and a wrapped data key, not a password.
+  The master key is not in the database (§4.1), so unwrapping needs the
+  application process itself.
+* The audit log is append-only and hash-chained (§5). An injected action can be
+  recorded under the wrong name, but not removed or edited unnoticed.
+* Since `1540`, no `SECURITY DEFINER` function is executable by every role, the
+  web tier cannot run the worker's functions, and `helm_app` can change only the
+  name, time zone and theme on a person's row (§6).
+
+Mitigations in force: parameterised queries everywhere (postgres.js tagged
+templates and Drizzle; the two `tx.unsafe()` calls take a column name from a
+fixed map), and no `BYPASSRLS`.
+
+Closing this needs both halves: seal the context, so the policies honour only
+settings `set_session_context()` wrote, and bind `set_session_context()` to the
+sign-in, so it opens a context only for whoever actually authenticated. Either
+alone leaves the other door open. Not built yet; it matters most before Helm
+hosts more than one MSP.
 
 For deployments that want a harder boundary, the options are a database role per
 tenant with `SET ROLE`, or a data-access proxy. Both cost operational complexity
