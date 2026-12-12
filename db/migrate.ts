@@ -212,6 +212,12 @@ async function main(): Promise<void> {
         // One transaction per file: a migration is applied completely or not
         // at all. Postgres DDL is transactional, so this actually holds.
         await sql.begin(async (tx) => {
+          // Fail rather than freeze the app. DDL like CREATE OR REPLACE VIEW
+          // waits for an exclusive lock, and while it waits every query that
+          // touches the same table queues behind it, so one long transaction
+          // elsewhere would stop Helm's pages until it ended. A migration
+          // that cannot get its lock in 30s fails, and the deploy says so.
+          await tx`SET LOCAL lock_timeout = '30s'`;
           await tx.unsafe(body);
           const duration = Date.now() - started;
           await tx`
