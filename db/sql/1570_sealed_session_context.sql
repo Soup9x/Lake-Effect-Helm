@@ -1,5 +1,5 @@
 -- =============================================================================
--- 1550 — a sealed session context, read once per query (deep review D3, part 1)
+-- 1570 — a sealed session context, read once per query (deep review D3, part 1)
 --
 -- WHAT WAS WRONG. helm.set_session_context() resolved the actor's role, scope
 -- and permissions from the database and then stored them in custom settings
@@ -94,7 +94,7 @@ CREATE UNLOGGED TABLE helm.session_seal (
 );
 REVOKE ALL ON helm.session_seal FROM PUBLIC;
 COMMENT ON TABLE helm.session_seal IS
-  'The session context of each connection''s current transaction (1550). '
+  'The session context of each connection''s current transaction (1570). '
   'Written only by helm.set_session_context(); read through helm.sealed(). '
   'A row counts only for the transaction and server run that wrote it.';
 
@@ -482,7 +482,7 @@ BEGIN
     ELSE array_to_string(v_scope, ',')
   END;
 
-  -- 1550: the seal, not settings. One row per connection, replaced by each
+  -- 1570: the seal, not settings. One row per connection, replaced by each
   -- new context; it counts only for this transaction on this server run.
   INSERT INTO helm.session_seal (
     backend_pid, xact, started, tenant_id, actor_id, actor_type, actor_label,
@@ -524,7 +524,7 @@ $$;
 COMMENT ON FUNCTION helm.set_session_context(uuid, uuid, actor_type, text, inet, text, uuid) IS
   'Opens a tenant context for this transaction. Role, rank, organisation scope '
   'and permissions come from membership / service_account rows, never from the '
-  'caller. The result is sealed in helm.session_seal (1550), which no runtime '
+  'caller. The result is sealed in helm.session_seal (1570), which no runtime '
   'role can write, so a later SET cannot change it. The actor id is still taken '
   'from the caller on trust until the sign-in binding lands. See '
   'docs/architecture/01-security-model.md §7.1.';
@@ -562,7 +562,7 @@ BEGIN
     EXECUTE v_new;
     v_count := v_count + 1;
   END LOOP;
-  RAISE NOTICE '1550: % functions now read the sealed context', v_count;
+  RAISE NOTICE '1570: % functions now read the sealed context', v_count;
 END
 $readers$;
 
@@ -633,7 +633,7 @@ BEGIN
     EXECUTE v_sql;
     v_count := v_count + 1;
   END LOOP;
-  RAISE NOTICE '1550: % policies now read the session context once per query', v_count;
+  RAISE NOTICE '1570: % policies now read the session context once per query', v_count;
 END
 $policies$;
 

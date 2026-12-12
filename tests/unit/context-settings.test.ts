@@ -1,17 +1,17 @@
 /**
  * The app reads the session context through the helm.* accessors, never
- * through the settings that carried it before 1550.
+ * through the settings that carried it before 1570.
  *
- * Until 1550, set_session_context wrote the context into custom settings
+ * Until 1570, set_session_context wrote the context into custom settings
  * (helm.tenant_id, helm.permissions and so on) and anything could read them
- * back with current_setting(). 1550 seals the context in a table instead and
+ * back with current_setting(). 1570 seals the context in a table instead and
  * stops writing those settings, so a query that still reads one gets NULL —
  * no error, just an empty answer. The Exports page did exactly that with
  * helm.permissions, and every user lost the "include passwords" option.
  *
  * The migration's own check covers functions, views and policies. This
  * covers the SQL that lives in TypeScript. helm.purging and
- * helm.cascading_internal are still settings on purpose (1550 says why).
+ * helm.cascading_internal are still settings on purpose (1570 says why).
  */
 import { readFileSync, readdirSync, statSync } from 'node:fs';
 import { join, relative } from 'node:path';

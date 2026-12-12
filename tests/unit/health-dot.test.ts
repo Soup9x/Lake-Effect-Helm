@@ -8,13 +8,13 @@
  * a wrong colour; it is the same problem.
  */
 import { describe, expect, it } from 'vitest';
-import { healthExplanation } from '../../src/components/ui/health-dot';
+import { healthExplanation, healthHref } from '../../src/components/ui/health-dot';
 
 const green = { health: 'green', expiredCount: 0, criticalCount: 0, warningCount: 0, reasons: null };
 
 describe('the health explanation', () => {
   it('says nothing is wrong when nothing is', () => {
-    expect(healthExplanation(green)).toBe('Nothing tracked is expiring.');
+    expect(healthExplanation(green)).toBe('Nothing tracked needs attention.');
   });
 
   it('counts what is wrong and then names it', () => {
@@ -54,5 +54,42 @@ describe('the health explanation', () => {
     expect(
       healthExplanation({ ...green, health: 'red', reasons: null }),
     ).toBe('Something tracked needs attention.');
+  });
+
+  it('counts threats first and quiet devices last (1550)', () => {
+    expect(
+      healthExplanation({
+        ...green,
+        health: 'red',
+        warningCount: 1,
+        threatCount: 1,
+        quietDeviceCount: 2,
+        reasons: ['Trojan on PC-1', 'PC-2', 'PC-3'],
+      }),
+    ).toBe('1 unresolved threat, 1 expiring soon, 2 devices not checking in: Trojan on PC-1, PC-2, PC-3');
+  });
+});
+
+describe('where the health badge links', () => {
+  const org = '1a000000-0000-0000-0000-000000000002';
+
+  it('does not link a green client', () => {
+    expect(healthHref(green, org)).toBeNull();
+  });
+
+  it('sends expirations to the expirations list', () => {
+    expect(healthHref({ ...green, health: 'amber', warningCount: 1, quietDeviceCount: 1 }, org)).toBe(
+      `/expirations?organizationId=${org}`,
+    );
+  });
+
+  it('sends quiet devices to that client\'s check-ins', () => {
+    expect(healthHref({ ...green, health: 'amber', quietDeviceCount: 1 }, org)).toBe(
+      `/global/checkins?client=${org}&show=stale`,
+    );
+  });
+
+  it('does not link a threat alone, which has no per-client page', () => {
+    expect(healthHref({ ...green, health: 'red', threatCount: 1 }, org)).toBeNull();
   });
 });

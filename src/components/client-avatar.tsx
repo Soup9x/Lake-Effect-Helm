@@ -36,9 +36,9 @@ export function initialsOf(name: string): string {
 }
 
 const SIZES = {
-  sm: 'size-6 text-[10px]',
-  md: 'size-9 text-xs',
-  lg: 'size-12 text-sm',
+  sm: 'size-8 text-xs',
+  md: 'size-10 text-sm',
+  lg: 'size-14 text-base',
 } as const;
 
 export function ClientAvatar({
