@@ -18,20 +18,11 @@
 import { db } from '../db/client';
 import { storedSessionToken } from './session-cookie';
 import { openField, sealField, wipe, type Envelope, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+// The encryption context this DEK is bound to. Distinct from tenantKeyContext()
+// and the RADIUS context, so a DEK minted for one purpose cannot unwrap as
+// another; kept in kek.ts so master key rotation re-derives the same one.
+import { oidcKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
-
-/**
- * The encryption context this DEK is bound to.
- *
- * Distinct from both tenantKeyContext() and the RADIUS context, so a DEK minted
- * for one purpose cannot unwrap as another. The provider binds the context
- * cryptographically, so the separation survives somebody copying a wrapped_dek
- * from one table into the other.
- */
-function oidcKeyContext(tenantId: string): EncryptionContext {
-  return { 'helm:purpose': 'oidc-client-secret', 'helm:tenant': tenantId };
-}
 
 /**
  * The AAD binding.

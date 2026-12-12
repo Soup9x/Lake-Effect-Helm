@@ -342,7 +342,7 @@ the TLS directive); they are documented in
 | `pnpm db:check-migrations` | Compare `db/sql` with `MANIFEST.sha256` |
 | `pnpm db:drift` | Compare the Drizzle schema with a live database |
 | `pnpm helm:bootstrap` | Create the first tenant, administrator and data key |
-| `pnpm helm:rotate-kek` | Re-wrap tenant data keys onto the current master key version |
+| `pnpm helm:rotate-kek` | Re-wrap every key the master key protects onto its current version |
 | `pnpm typecheck` | `tsc --noEmit` |
 | `pnpm lint` | Biome, the same rules CI runs |
 | `pnpm db:studio` | drizzle-kit's browser over a development database |

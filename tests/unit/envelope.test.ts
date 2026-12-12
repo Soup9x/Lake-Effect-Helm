@@ -347,6 +347,73 @@ describe('DEK cache', () => {
     expect(spy).toHaveBeenCalledTimes(2);
   });
 
+  it('keeps an invalidation made while an unwrap is in flight', async () => {
+    // The deep review's D13: invalidate() during a pending unwrap used to be
+    // undone when the unwrap landed and stored its result, which left a key
+    // that was meant to be dropped (a suspended tenant's, say) in memory for
+    // another whole TTL.
+    const { kek, spy, provider } = makeProvider();
+    const context = tenantKeyContext(TENANT, 1);
+    const { wrapped, kekId, plaintext } = await kek.generateDek(context);
+    const cache = new DekCache(provider);
+    const request = { dataKeyId: 'key-1', wrappedDek: wrapped, kekId, context };
+
+    const inFlight = cache.get(request);
+    cache.invalidate('key-1');
+    // The caller already waiting still gets its key...
+    expect(await inFlight).toEqual(plaintext);
+    // ...but it was not cached, so the next caller unwraps again.
+    expect(cache.stats.size).toBe(0);
+    await cache.get(request);
+    expect(spy).toHaveBeenCalledTimes(2);
+
+    // clear() behaves the same.
+    cache.clear();
+    const again = cache.get(request);
+    cache.clear();
+    expect(await again).toEqual(plaintext);
+    expect(cache.stats.size).toBe(0);
+  });
+
+  it('does not let a stale unwrap overwrite or delete the entry that replaced it', async () => {
+    // Invalidate, then a second get starts a new unwrap. When the FIRST one
+    // fails afterwards, it must not delete the second one's entry (the next
+    // caller would then miss the join and unwrap a third time).
+    const kek = new LocalDevKekProvider(randomBytes(32).toString('base64'));
+    const context = tenantKeyContext(TENANT, 1);
+    const { wrapped, kekId, plaintext } = await kek.generateDek(context);
+
+    const releases: Array<(fail: boolean) => void> = [];
+    const unwrapDek = vi.fn(
+      (w: Buffer, k: string, c: EncryptionContext) =>
+        new Promise<Buffer>((resolve, reject) => {
+          releases.push((fail) => {
+            if (fail) reject(new Error('KMS throttled'));
+            else resolve(kek.unwrapDek(w, k, c));
+          });
+        }),
+    );
+    const cache = new DekCache({ provider: kek.provider, generateDek: kek.generateDek.bind(kek), unwrapDek });
+    const request = { dataKeyId: 'key-1', wrappedDek: wrapped, kekId, context };
+
+    const first = cache.get(request);
+    cache.invalidate('key-1');
+    const second = cache.get(request);
+    expect(unwrapDek).toHaveBeenCalledTimes(2);
+
+    releases[0]?.(true);
+    await expect(first).rejects.toThrow(/throttled/);
+
+    // A third caller joins the second unwrap rather than starting another.
+    const third = cache.get(request);
+    expect(unwrapDek).toHaveBeenCalledTimes(2);
+
+    releases[1]?.(false);
+    expect(await second).toEqual(plaintext);
+    expect(await third).toEqual(plaintext);
+    expect(cache.stats.size).toBe(1);
+  });
+
   it('never zeroes a key a request is still using when another request evicts it', async () => {
     // The race this replays: writeVersion() fetches the DEK, then awaits a row
     // lock in begin_secret_write(). Meanwhile the entry expires and another

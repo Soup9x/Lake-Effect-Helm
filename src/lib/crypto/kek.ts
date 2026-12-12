@@ -116,6 +116,48 @@ export function tenantKeyContext(tenantId: string, generation: number): Encrypti
 }
 
 // ---------------------------------------------------------------------------
+// The six stores that wrap their own DEK directly under the KEK
+//
+// Each of these seals one value under a DEK of its own instead of the tenant's
+// data key, and each context names its purpose, so a wrapped DEK copied from
+// one table into another fails to unwrap rather than quietly working. They live
+// here, beside tenantKeyContext(), because master key rotation
+// (TenantKeyService.rewrapUnderCurrentKek) has to re-derive exactly the context
+// each store wrapped with, and a copy that drifted would only show up as a
+// secret nobody can open once the old key version is gone.
+// ---------------------------------------------------------------------------
+
+/** local_totp: one person's authenticator seed (local sign-in). */
+export function localTotpKeyContext(userId: string): EncryptionContext {
+  return { 'helm:purpose': 'local-totp-seed', 'helm:user': userId };
+}
+
+/** oidc_provider: the tenant's Entra / OpenID Connect client secret. */
+export function oidcKeyContext(tenantId: string): EncryptionContext {
+  return { 'helm:purpose': 'oidc-client-secret', 'helm:tenant': tenantId };
+}
+
+/** radius_config: the tenant's RADIUS shared secret. */
+export function radiusKeyContext(tenantId: string): EncryptionContext {
+  return { 'helm:purpose': 'radius-shared-secret', 'helm:tenant': tenantId };
+}
+
+/** smtp_setting: the SMTP relay password or Graph client secret. */
+export function smtpKeyContext(tenantId: string): EncryptionContext {
+  return { 'helm:purpose': 'smtp-relay-password', 'helm:tenant': tenantId };
+}
+
+/** webhook_endpoint: an outbound notification webhook's address. */
+export function webhookEndpointKeyContext(tenantId: string): EncryptionContext {
+  return { 'helm:purpose': 'webhook-endpoint-url', 'helm:tenant': tenantId };
+}
+
+/** unifi_site_mapping: a UniFi controller's webhook signing secret. */
+export function unifiWebhookKeyContext(tenantId: string): EncryptionContext {
+  return { 'helm:purpose': 'unifi-webhook-signing', 'helm:tenant': tenantId };
+}
+
+// ---------------------------------------------------------------------------
 // Local development
 // ---------------------------------------------------------------------------
 

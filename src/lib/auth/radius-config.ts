@@ -21,21 +21,13 @@
  */
 import { db } from '../db/client';
 import { openField, sealField, wipe, type Envelope, type SecretBinding } from '../crypto/envelope';
-import type { EncryptionContext } from '../crypto/kek';
+// The encryption context the RADIUS DEK is bound to. Deliberately NOT
+// tenantKeyContext(): a DEK minted for this purpose must not unwrap as a tenant
+// data key, and vice versa. Kept in kek.ts so master key rotation re-derives
+// the same one.
+import { radiusKeyContext } from '../crypto/kek';
 import { getKekProvider } from '../services';
 import type { RadiusServer } from './radius';
-
-/**
- * The encryption context the RADIUS DEK is bound to.
- *
- * Deliberately NOT tenantKeyContext(): a DEK minted for this purpose must not
- * unwrap as a tenant data key, and vice versa. The provider binds the context
- * cryptographically, so the separation survives someone copying a wrapped_dek
- * from one table into the other.
- */
-function radiusKeyContext(tenantId: string): EncryptionContext {
-  return { 'helm:purpose': 'radius-shared-secret', 'helm:tenant': tenantId };
-}
 
 /**
  * The AAD binding.
