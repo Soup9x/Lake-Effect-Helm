@@ -42,6 +42,39 @@ BEGIN
 END;
 $$;
 
+-- Overwrites one field of this transaction's sealed session context (1570).
+-- SECURITY DEFINER and owned by the superuser that loads this file, so a test
+-- can play a compromised request role: since 1570 helm_app cannot change its
+-- context, and the guards behind the context (the membership triggers, for
+-- one) are still worth testing as the second wall. Never in a migration.
+CREATE OR REPLACE FUNCTION helm_test.forge_context(p_field text, p_value text)
+  RETURNS void
+  LANGUAGE plpgsql SECURITY DEFINER
+  SET search_path = pg_catalog, pg_temp
+AS $$
+DECLARE
+  v_type text;
+  v_rows integer;
+BEGIN
+  SELECT format_type(a.atttypid, a.atttypmod) INTO v_type
+  FROM pg_attribute a
+  WHERE a.attrelid = 'helm.session_seal'::regclass
+    AND a.attname = p_field AND a.attnum > 0 AND NOT a.attisdropped;
+  IF v_type IS NULL THEN
+    RAISE EXCEPTION 'helm_test.forge_context: no field %', p_field;
+  END IF;
+  EXECUTE format(
+    'UPDATE helm.session_seal SET %I = $1::%s
+      WHERE backend_pid = pg_backend_pid() AND xact = pg_current_xact_id_if_assigned()',
+    p_field, v_type)
+  USING p_value;
+  GET DIAGNOSTICS v_rows = ROW_COUNT;
+  IF v_rows <> 1 THEN
+    RAISE EXCEPTION 'helm_test.forge_context: no sealed context in this transaction';
+  END IF;
+END;
+$$;
+
 -- =============================================================================
 -- The catalogue backstop: "a table carrying tenant_id that nobody wired up".
 --
@@ -399,6 +432,7 @@ GRANT USAGE ON SCHEMA helm_test TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check(text, boolean) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check_raises(text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.ctx(uuid, uuid) TO PUBLIC;
+GRANT EXECUTE ON FUNCTION helm_test.forge_context(text, text) TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.rls_catalogue_gaps() TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.check_rls_catalogue() TO PUBLIC;
 GRANT EXECUTE ON FUNCTION helm_test.function_grant_gaps() TO PUBLIC;

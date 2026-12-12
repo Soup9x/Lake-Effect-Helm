@@ -378,18 +378,20 @@ async function mySessions(userId: string) {
   const sql = superuserSql();
   try {
     // As the app role would see them: the function resolves the actor from the
-    // session GUC, so the GUC is what decides whose sessions come back.
-    await sql`SELECT set_config('helm.actor_id', ${userId}, false)`;
-    return await sql<
-      {
-        session_ref: string;
-        created_at: Date;
-        expires: Date;
-        auth_method: string;
-        ip: string | null;
-        user_agent: string | null;
-      }[]
-    >`SELECT * FROM helm.my_sessions()`;
+    // session context, so the context is what decides whose sessions come back.
+    return await sql.begin(async (tx) => {
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${userId}::uuid)`;
+      return tx<
+        {
+          session_ref: string;
+          created_at: Date;
+          expires: Date;
+          auth_method: string;
+          ip: string | null;
+          user_agent: string | null;
+        }[]
+      >`SELECT * FROM helm.my_sessions()`;
+    });
   } finally {
     await sql.end({ timeout: 5 });
   }

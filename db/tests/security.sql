@@ -645,11 +645,13 @@ BEGIN;
 -- 0350 trigger a rank-80 technician could mint themselves a rank-100
 -- super_admin membership and be an administrator a moment later.
 --
--- Claiming a rank in the GUC is precisely what a compromised request role could
--- do, so that is how this is tested. The tenant context is set too, because the
--- INSERT policy requires one before the trigger is ever reached.
+-- Claiming a rank is what a compromised request role would try. Since 1570 it
+-- cannot (the context is sealed, see 55), so helm_test.forge_context() plays
+-- one that could, and the trigger is tested as the second wall. The tenant
+-- context is set too, because the INSERT policy requires one before the
+-- trigger is ever reached.
 SELECT helm_test.ctx(:t1, :u_admin1);
-SET LOCAL helm.role_rank = '80';
+SELECT helm_test.forge_context('role_rank', '80');
 
 SELECT helm_test.check_raises('a rank-80 actor cannot grant super_admin',
   format($$INSERT INTO membership (tenant_id, user_id, role_key, org_scope_all)
@@ -2382,15 +2384,16 @@ SELECT helm_test.ctx(:t1, :u_admin1);
 --     here and the next session handed it over. tenant:write is the gate on
 --     editing the tenant.
 --
---     Claiming the permission list in the GUC is what a compromised request role
---     could do, so that is how it is tested.
+--     Claiming a permission list is what a compromised request role would try;
+--     since 1570 only helm_test.forge_context() can, so that is how it is
+--     tested.
 --     The membership id is resolved BEFORE the permission list is narrowed.
 --     Narrowing it first also closes membership's own SELECT policy, so an
 --     INSERT ... SELECT would match zero rows, insert nothing, and "pass" this
 --     assertion without the trigger ever running.
 SELECT id AS mid_tech FROM membership
  WHERE user_id = :u_tech1 AND tenant_id = :t1 \gset
-SET LOCAL helm.permissions = 'user:write,tenant:write,secret:read';
+SELECT helm_test.forge_context('permissions', '{user:write,tenant:write,secret:read}');
 SELECT helm_test.check_raises('nobody grants a permission they do not hold',
   format($$INSERT INTO membership_permission (membership_id, permission_key, granted, reason)
            VALUES (%L, 'key:rotate', true, 'escalation attempt')$$,
@@ -2458,7 +2461,7 @@ SELECT helm_test.ctx(:t1, :u_admin1);
 --     somebody's job.
 SELECT id AS mid_tech2 FROM membership
  WHERE user_id = :u_tech1 AND tenant_id = :t1 \gset
-SET LOCAL helm.permissions = 'user:write,secret:reveal';
+SELECT helm_test.forge_context('permissions', '{user:write,secret:reveal}');
 SELECT helm_test.check_raises('user:write alone no longer opens this table',
   format($$INSERT INTO membership_permission (membership_id, permission_key, granted, reason)
            VALUES (%L, 'secret:reveal', true, 'holding user:write only')$$,
@@ -2695,7 +2698,8 @@ SELECT helm_test.check('...and none of them is organisation-scoped',
     JOIN pg_namespace n ON n.oid = c.relnamespace
     WHERE n.nspname = 'public'
       AND c.relname IN ('oidc_provider', 'radius_config', 'notification_cursor')
-      AND pg_get_expr(coalesce(p.polqual, p.polwithcheck), p.polrelid) LIKE '%org_in_scope%'));
+      -- org_visible() is org_in_scope() as a policy writes it since 1570.
+      AND pg_get_expr(coalesce(p.polqual, p.polwithcheck), p.polrelid) ~ 'org_in_scope|org_visible'));
 
 -- The write floor matches what the functions already demand. set_oidc_provider,
 -- update_oidc_settings, forget_oidc_provider and the RADIUS three all begin
@@ -2707,14 +2711,15 @@ SELECT helm_test.check('configuring authentication is a rank-100 write in the po
    WHERE c.relname IN ('oidc_provider', 'radius_config')
      AND p.polcmd IN ('a', 'w', 'd')
      AND pg_get_expr(coalesce(p.polwithcheck, p.polqual), p.polrelid)
-         LIKE '%current_role_rank() >= 100%') = 6);
+         -- Read once per query since 1570: ( SELECT helm.current_role_rank() ...) >= 100
+         ~ 'current_role_rank\(\)( AS current_role_rank\))? >= 100') = 6);
 
 SELECT helm_test.check('the fan-out cursor is worker state, at rank 80',
   (SELECT count(*) FROM pg_policy p JOIN pg_class c ON c.oid = p.polrelid
    WHERE c.relname = 'notification_cursor'
      AND p.polcmd IN ('a', 'w', 'd')
      AND pg_get_expr(coalesce(p.polwithcheck, p.polqual), p.polrelid)
-         LIKE '%current_role_rank() >= 80%') = 3);
+         ~ 'current_role_rank\(\)( AS current_role_rank\))? >= 80') = 3);
 
 \echo '-- RLS was ADDED to the grants, not traded for them --'
 -- The grants are the first layer and remain the narrow one. A migration that
@@ -3595,12 +3600,13 @@ ROLLBACK;
 --     This runs as helm_app because the suite does, and that is the point: the
 --     policy being demonstrated is the same one, and the lesson is about the
 --     absence of a context rather than about which role is missing it.
---     The context is transaction-local (0030 sets it with set_config(..., true)),
---     so a transaction that simply never establishes one is in exactly the
---     state the job was in. Nothing has to be unset.
+--     The context is transaction-local (since 1570 it is a sealed row that
+--     counts only for the transaction that wrote it), so a transaction that
+--     simply never establishes one is in exactly the state the job was in.
+--     Nothing has to be unset.
 BEGIN;
 SELECT helm_test.check('a transaction that set no context genuinely has none',
-  coalesce(current_setting('helm.tenant_id', true), '') = '');
+  helm.current_tenant_id() IS NULL AND helm.current_actor_id() IS NULL);
 -- A DO block because the row count is the assertion, and reaching the
 -- assertion at all is half of it: if the UPDATE raised, this block would
 -- abort here instead of reporting zero. It does not raise. That is the trap.
@@ -4227,6 +4233,78 @@ SELECT helm_test.check('the UniFi webhook receiver (web tier) still records thre
   has_function_privilege('helm_app',
     'helm.record_network_threat(uuid, uuid, uuid, text, text, text, timestamptz, uuid, bytea, bytea, bytea, bytea, text)',
     'EXECUTE'));
+
+\echo '== 55. The session context is sealed: a SET changes nothing (1570, deep review D3) =='
+-- Before 1570 the resolved context was a set of custom settings, and any
+-- statement after set_session_context() could SET them: another tenant,
+-- every organisation, any permission, and an audit row naming someone else.
+BEGIN;
+SELECT helm_test.ctx(:t2, :u_admin2);
+SELECT count(*) AS orgs_t2 FROM organization \gset
+SET LOCAL helm.tenant_id   = '11111111-1111-1111-1111-111111111111';
+SET LOCAL helm.actor_id    = '1b000000-0000-0000-0000-000000000001';
+SET LOCAL helm.org_scope   = '*';
+SET LOCAL helm.permissions = 'secret:reveal,secret:read,tenant:write';
+SET LOCAL helm.role_rank   = '100';
+SELECT set_config('helm.tenant_id', :t1, true);
+SELECT helm_test.check('a SET of the old settings does not move the session into another tenant',
+  helm.current_tenant_id() = :t2 AND (SELECT count(*) FROM organization) = :orgs_t2);
+SELECT helm_test.check('...nor change who it is',
+  helm.current_actor_id() = :u_admin2);
+CREATE TEMP TABLE r55 AS SELECT * FROM helm.reveal_secret(:s_dom_adm, 'D3 probe after SET', 'view');
+SELECT helm_test.check('...nor reveal the other tenant''s secret',
+  (SELECT NOT granted AND ciphertext IS NULL FROM r55));
+ROLLBACK;
+
+BEGIN;
+SELECT helm_test.ctx(:t1, :u_acme);
+SET LOCAL helm.org_scope   = '*';
+SET LOCAL helm.permissions = 'tenant:write,user:write';
+SELECT helm_test.check('a client-scoped person stays client-scoped after a SET',
+  NOT helm.is_tenant_wide()
+  AND NOT helm.has_permission('tenant:write')
+  AND NOT EXISTS (SELECT 1 FROM organization WHERE id = :t1_globex));
+ROLLBACK;
+
+BEGIN;
+SELECT helm_test.ctx(:t1, :u_tech1);
+SELECT helm_test.check_raises('the app role cannot write the seal',
+  $$UPDATE helm.session_seal SET role_rank = 100$$);
+ROLLBACK;
+BEGIN;
+SELECT helm_test.check_raises('...nor read it',
+  $$SELECT * FROM helm.session_seal$$);
+ROLLBACK;
+
+-- The context lasts exactly one transaction, as SET LOCAL did: the next one
+-- on the same connection starts with none.
+BEGIN;
+SELECT helm_test.ctx(:t1, :u_admin1);
+COMMIT;
+BEGIN;
+SELECT helm_test.check('a new transaction starts without a context',
+  helm.current_tenant_id() IS NULL
+  AND NOT helm.has_permission('organization:read')
+  AND (SELECT count(*) FROM organization) = 0);
+ROLLBACK;
+
+-- And a context opened in a savepoint that rolls back is gone with it.
+BEGIN;
+SAVEPOINT s55;
+SELECT helm_test.ctx(:t1, :u_admin1);
+ROLLBACK TO SAVEPOINT s55;
+SELECT helm_test.check('a context rolled back with its savepoint is gone',
+  helm.current_tenant_id() IS NULL);
+ROLLBACK;
+
+-- Every policy reads the context once per statement (an InitPlan), not once
+-- per row. A policy written the old way is still correct, just slow; this
+-- keeps the next migration honest.
+SELECT helm_test.check('every policy reads the session context once per query',
+  NOT EXISTS (
+    SELECT 1 FROM pg_policy
+    WHERE coalesce(pg_get_expr(polqual, polrelid), '') || ' ' || coalesce(pg_get_expr(polwithcheck, polrelid), '')
+          ~ '(?<!SELECT )helm\.(current_tenant_id|require_tenant_id|current_actor_id|current_actor_type|current_role_key|current_role_rank|is_tenant_wide|step_up_verified|current_api_token_type|current_org_ids)\(\)|helm\.(org_in_scope|internal_visible|node_visible)\(|current_setting\(''helm\.'));
 
 \echo '== All security assertions passed =='
 
