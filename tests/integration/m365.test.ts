@@ -14,6 +14,11 @@
  *   PARTIAL       a missing permission fails that part only.
  *   PROFILE       department, office, address, aliases and groups (1060); a
  *                 missing group permission keeps the groups recorded last time.
+ *   PUSHBACK      group members are read 20 groups per $batch; a busy Graph
+ *                 (429/503/504) is waited out for as long as it asks, five
+ *                 times at most; a token that lapses mid-run is renewed once,
+ *                 and a 401 that renewing does not fix is reported as the
+ *                 sign-in, not as a missing permission.
  */
 import { NextRequest } from 'next/server';
 import { afterAll, afterEach, beforeAll, describe, expect, it } from 'vitest';
@@ -147,7 +152,7 @@ beforeAll(async () => {
   useSessionResolver(async () => currentUser);
   await h.keys.provision(IDS.tenant1, IDS.admin1, { reason: 'm365 tests' });
   await h.keys.provision(IDS.tenant2, IDS.admin2, { reason: 'm365 tests' });
-  useGraphTransport(graph.transport());
+  useGraphTransport(graph.transport(), graph.wait);
 }, 180_000);
 
 afterEach(async () => {
@@ -484,5 +489,138 @@ describe('the sync worker', () => {
     expect(kept!.n).toBe(3);
     await su((sql) => sql`DELETE FROM asset_node WHERE id = ${licence!.id}::uuid`);
     await su((sql) => sql`DELETE FROM contact WHERE email = 'alan@acme.test'`);
+  });
+});
+
+describe('when Microsoft pushes back', () => {
+  const user = (id: string) => ({ id, '@odata.type': '#microsoft.graph.user' });
+  const teams = (n: number) => Array.from({ length: n }, (_, i) => {
+    const name = `Team ${String(i).padStart(2, '0')}`;
+    return {
+      group: { id: `g-${String(i).padStart(2, '0')}`, displayName: name, groupTypes: [], mailEnabled: false, securityEnabled: true },
+      members: [user('user-grace')],
+    };
+  });
+  const graceGroups = async () => {
+    const [row] = await su((sql) => sql<{ profile: { groups?: { name: string }[] } }[]>`
+      SELECT profile FROM m365_contact_link WHERE graph_user_id = 'user-grace'`);
+    return row?.profile.groups?.map((g) => g.name) ?? null;
+  };
+  const lastRun = async () => {
+    asAdmin();
+    const [row] = (await json<{ connections: M365Connection[] }>(await getM365(req('GET', '/x')))).connections;
+    return row!.lastRun!;
+  };
+  const BATCH = 'https://graph.microsoft.com/v1.0/$batch';
+  const batchedPaths = () => graph.requests.filter((r) => r.batched).map((r) => new URL(r.url).pathname);
+
+  it('reads group members 20 groups per request, not one request per group', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant({ users: [GRACE, ALAN], groups: teams(41) }));
+    await connect();
+    await runSync();
+
+    expect(await graceGroups()).toHaveLength(41);
+    expect(graph.requests.filter((r) => r.url === BATCH)).toHaveLength(3);
+    expect(batchedPaths()).toHaveLength(41);
+    expect(graph.requests.filter((r) => r.url.includes('/members') && !r.batched)).toHaveLength(0);
+    expect((await lastRun()).status).toBe('success');
+  });
+
+  it('follows a large group’s next page after its batch', async () => {
+    const everyone = {
+      group: { id: 'g-everyone', displayName: 'Everyone', groupTypes: ['Unified'], mailEnabled: true, securityEnabled: false },
+      members: [user('user-x1'), user('user-x2'), user('user-alan'), user('user-grace')],
+    };
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant({ users: [GRACE, ALAN], groups: [everyone] }));
+    graph.memberPageSize = 2;
+    await connect();
+    await runSync();
+
+    // Grace is on the second page, which is read on its own after the batch.
+    expect(await graceGroups()).toEqual(['Everyone']);
+    const pages = graph.requests.filter((r) => r.url.includes('/groups/g-everyone/members'));
+    expect(pages.map((r) => Boolean(r.batched))).toEqual([true, false]);
+  });
+
+  it('waits as long as Graph asks when it is busy, then carries on', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant({ users: [GRACE, ALAN], groups: teams(2) }));
+    await connect();
+    graph.throttle('/v1.0/users', { times: 2, retryAfter: '7' });
+    graph.throttle('/v1.0/groups/g-01/members', { retryAfter: '3', where: 'batch' });
+    graph.throttle('/v1.0/subscribedSkus', { status: 503, retryAfter: null });
+    await runSync();
+
+    // Users twice as asked; the throttled group alone, in a second batch;
+    // subscriptions after the first back-off step, as there was no Retry-After.
+    expect(graph.waits).toEqual([7000, 7000, 3000, 2000]);
+    expect(batchedPaths()).toEqual(['/v1.0/groups/g-00/members', '/v1.0/groups/g-01/members', '/v1.0/groups/g-01/members']);
+    expect(await graceGroups()).toEqual(['Team 00', 'Team 01']);
+    expect(await linkedContacts()).toHaveLength(2);
+    expect((await lastRun()).status).toBe('success');
+  });
+
+  it('gives up on a part after five waits, says so, and imports the rest', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant());
+    await connect();
+    graph.throttle('/v1.0/subscribedSkus', { times: 6, retryAfter: null });
+    await runSync();
+
+    expect(graph.waits).toEqual([2000, 4000, 8000, 16000, 32000]);
+    const run = await lastRun();
+    expect(run.status).toBe('partial');
+    expect(run.error).toMatch(/answered 429 for subscriptions.*still busy after 5 waits/);
+    expect(await linkedContacts()).toHaveLength(2);
+  });
+
+  it('gives up on group members after five waits without losing the people', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant({ users: [GRACE, ALAN], groups: teams(1) }));
+    await connect();
+    graph.throttle('/v1.0/groups/g-00/members', { times: 6, retryAfter: '1', where: 'batch' });
+    await runSync();
+
+    expect(graph.waits).toEqual([1000, 1000, 1000, 1000, 1000]);
+    const run = await lastRun();
+    expect(run.status).toBe('partial');
+    expect(run.error).toMatch(/kept throttling group members/);
+    expect(await linkedContacts()).toHaveLength(2);
+  });
+
+  it('signs in again when the token lapses during a run, and finishes it', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant({ users: [GRACE, ALAN], groups: teams(2) }));
+    await connect();
+    const before = graph.signIns;
+    graph.expireTokensOn('/v1.0/groups/g-01/members');
+    graph.expireTokensOn('/v1.0/subscribedSkus');
+    await runSync();
+
+    // The run's sign-in, then once for each lapse.
+    expect(graph.signIns - before).toBe(3);
+    expect(await graceGroups()).toEqual(['Team 00', 'Team 01']);
+    expect(await linkedContacts()).toHaveLength(2);
+    expect((await lastRun()).status).toBe('success');
+
+    // Everything after the last sign-in carried the newest token.
+    let last = -1;
+    graph.requests.forEach((r, i) => {
+      if (r.url.includes('/oauth2/v2.0/token')) last = i;
+    });
+    const after = graph.requests.slice(last + 1);
+    expect(after.length).toBeGreaterThan(0);
+    expect(new Set(after.map((r) => r.authorization)))
+      .toEqual(new Set([`Bearer token-for-acmecorp.onmicrosoft.com~${graph.signIns}`]));
+  });
+
+  it('says the sign-in was not accepted, not that a permission is missing, when signing in again does not help', async () => {
+    graph.tenants.set('acmecorp.onmicrosoft.com', acmeTenant());
+    await connect();
+    graph.expireTokensOn('/v1.0/domains');
+    graph.expireTokensOn('/v1.0/domains');
+    await runSync();
+
+    const run = await lastRun();
+    expect(run.status).toBe('partial');
+    expect(run.error).toMatch(/did not accept the app's sign-in when reading domains/);
+    expect(run.error).not.toMatch(/Domain\.Read\.All/);
+    expect(await linkedContacts()).toHaveLength(2);
   });
 });
