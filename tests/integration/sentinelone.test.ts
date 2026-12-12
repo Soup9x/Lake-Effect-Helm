@@ -497,7 +497,15 @@ describe('threats (1360)', () => {
 
   it('keeps the unresolved threats of mapped sites and the overview counts them per client', async () => {
     s1.sites = SITES;
-    s1.agents = [SERVER, LAPTOP, GLOBEX_PC];
+    // Seen an hour ago, so "offline 7+ days" is about the threat list and not
+    // about how long ago the fixtures' fixed dates were written. With the
+    // fixed 2026-12-05 dates this test began failing on 2026-12-12 at noon.
+    const recent = new Date(Date.now() - 60 * 60 * 1000).toISOString();
+    s1.agents = [
+      { ...SERVER, lastActiveDate: recent },
+      { ...LAPTOP, lastActiveDate: recent },
+      GLOBEX_PC,
+    ];
     s1.threats = [
       threat('7001', LAPTOP as never),
       threat('7002', LAPTOP as never, { mitigationStatus: 'mitigated', confidenceLevel: 'suspicious' }),
