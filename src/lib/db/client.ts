@@ -64,7 +64,8 @@ function baseOptions(): postgres.Options<NoCustomTypes> {
     connect_timeout: 10,
     connection: {
       // Every request holds a connection for the duration of its transaction
-      // (SET LOCAL requires it), so one runaway query starves the pool.
+      // (the session context lasts one transaction), so one runaway query
+      // starves the pool.
       // Delivered as a startup parameter so it applies to every session.
       statement_timeout: envInt(
         'DATABASE_STATEMENT_TIMEOUT_MS', process.env.DATABASE_STATEMENT_TIMEOUT_MS, 15_000,
@@ -155,14 +156,15 @@ export async function closeAllPools(): Promise<void> {
  * Everything that reads or writes tenant data goes through here. Three
  * properties, each of which a hand-rolled version tends to lose:
  *
- *  1. The context is established INSIDE the transaction, so `SET LOCAL`
- *     actually survives to the queries that need it, and evaporates at COMMIT.
- *     helm.set_session_context() refuses to run outside a transaction, which
- *     turns "forgot to open one" into an immediate error rather than a
- *     connection that silently sees nothing.
+ *  1. The context is established INSIDE the transaction, which is the only
+ *     place it lasts: the database seals it for this transaction (1550) and
+ *     it ends at COMMIT. helm.set_session_context() refuses to run outside a
+ *     transaction, which turns "forgot to open one" into an immediate error
+ *     rather than a connection that silently sees nothing.
  *
  *  2. The context cannot leak to the next request on a recycled connection,
- *     because transaction-local settings are discarded on COMMIT or ROLLBACK.
+ *     because the seal names the transaction that wrote it, and no statement
+ *     after it can change it.
  *
  *  3. The RESOLVED context is handed to the callback. Code downstream reads the
  *     actor's real role and permissions rather than whatever the caller

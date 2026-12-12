@@ -225,9 +225,11 @@ describe('address lookup', () => {
 
     const [row] = await su((sql) => sql<{ id: string }[]>`SELECT id FROM secret WHERE label LIKE 'Google Maps%'`);
     const id = row!.id;
-    const [allowed] = await su((sql) => sql<{ ok: boolean }[]>`
-      SELECT set_config('helm.tenant_id', ${IDS.tenant1}, true), helm.is_integration_credential(${id}::uuid) AS ok
-    `);
+    // In a real tenant context: since 1550 a setting no longer makes one.
+    const [allowed] = await su((sql) => sql.begin(async (tx) => {
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid)`;
+      return tx<{ ok: boolean }[]>`SELECT helm.is_integration_credential(${id}::uuid) AS ok`;
+    }));
     expect(allowed?.ok).toBe(false);
 
     const { body } = await save({ googleEnabled: false, removeKey: true, osmEnabled: false });
