@@ -110,9 +110,9 @@ afterAll(async () => {
   await disconnectPools();
 });
 
-const logoRequest = (method = 'GET', headers: Record<string, string> = {}) =>
+const logoRequest = (method = 'GET', headers: Record<string, string> = {}, query = '') =>
   new NextRequest(
-    new Request(`http://helm.test/api/organizations/${IDS.orgAcme}/logo`, { method, headers }),
+    new Request(`http://helm.test/api/organizations/${IDS.orgAcme}/logo${query}`, { method, headers }),
   );
 
 const routeParams = (organizationId: string = IDS.orgAcme) =>
@@ -486,6 +486,25 @@ describe('serving it over HTTP', () => {
     const cacheControl = response.headers.get('cache-control') ?? '';
     expect(cacheControl).toContain('private');
     expect(cacheControl).not.toContain('public');
+  });
+
+  it('lets a URL that names this version be kept for a year, and only that URL', async () => {
+    // logoSrc puts ?v=<sha prefix> in the page, so the browser can show the
+    // logo from its cache without asking first. A wrong or missing version
+    // falls back to revalidating, so an old link never pins old bytes.
+    await put(ADMIN, PNG);
+    asAdmin();
+    const etag = (await getLogo(logoRequest(), routeParams())).headers.get('etag')!;
+    const version = etag.replaceAll('"', '').slice(0, 16);
+
+    const pinned = await getLogo(logoRequest('GET', {}, `?v=${version}`), routeParams());
+    expect(pinned.headers.get('cache-control')).toContain('max-age=31536000');
+    expect(pinned.headers.get('cache-control')).toContain('private');
+
+    const wrong = await getLogo(logoRequest('GET', {}, '?v=0000000000000000'), routeParams());
+    expect(wrong.headers.get('cache-control')).toContain('max-age=0');
+    const bare = await getLogo(logoRequest(), routeParams());
+    expect(bare.headers.get('cache-control')).toContain('max-age=0');
   });
 
   it('answers 404 for a client with no logo, and for one the reader cannot see', async () => {

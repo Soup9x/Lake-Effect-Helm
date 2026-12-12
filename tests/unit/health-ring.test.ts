@@ -109,29 +109,29 @@ describe('which logo an avatar loads', () => {
   const ORG = '1a000000-0000-0000-0000-000000000002';
 
   it('prefers an upload over a pasted URL', () => {
-    expect(logoSrc(ORG, true, 'https://acme.test/logo.png'))
-      .toBe(`/api/organizations/${ORG}/logo`);
+    expect(logoSrc(ORG, '0123456789abcdef', 'https://acme.test/logo.png'))
+      .toBe(`/api/organizations/${ORG}/logo?v=0123456789abcdef`);
   });
 
   it('falls back to the pasted URL when nothing is uploaded', () => {
-    expect(logoSrc(ORG, false, 'https://acme.test/logo.png'))
+    expect(logoSrc(ORG, null, 'https://acme.test/logo.png'))
       .toBe('https://acme.test/logo.png');
   });
 
   it('is null when there is neither', () => {
-    expect(logoSrc(ORG, false, null)).toBeNull();
+    expect(logoSrc(ORG, null, null)).toBeNull();
   });
 
   it('treats an empty or blank pasted URL as absent', () => {
     // <img src=""> re-requests the current page, which on a client page means
     // fetching the whole HTML document again to render a 24-pixel avatar. An
     // empty string is what a cleared text input posts, so it arrives here.
-    expect(logoSrc(ORG, false, '')).toBeNull();
-    expect(logoSrc(ORG, false, '   ')).toBeNull();
+    expect(logoSrc(ORG, null, '')).toBeNull();
+    expect(logoSrc(ORG, null, '   ')).toBeNull();
   });
 
   it('trims a pasted URL rather than passing the whitespace through', () => {
-    expect(logoSrc(ORG, false, '  https://acme.test/logo.png '))
+    expect(logoSrc(ORG, null, '  https://acme.test/logo.png '))
       .toBe('https://acme.test/logo.png');
   });
 });
