@@ -43,7 +43,7 @@ export interface ServerIdentity {
   memberships: TenantMembership[];
   /**
    * The zone dates are shown in: the person's own choice, else the active
-   * tenant's team default (1600). Already applied to this render's
+   * tenant's team default (1580). Already applied to this render's
    * formatDate/formatDateTime; the layout hands it to client components.
    */
   displayTimezone: string;

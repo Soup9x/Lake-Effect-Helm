@@ -4,7 +4,7 @@
  * The team default time zone (Administration → General).
  *
  * Every date in Helm is shown in this zone for anybody who has not picked
- * their own under Personal → Profile. Saved on the tenant row (1600), which
+ * their own under Personal → Profile. Saved on the tenant row (1580), which
  * the database checks against the zones it knows, and gated on tenant:write
  * by both the route and the RLS policy.
  */
