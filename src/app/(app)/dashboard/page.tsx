@@ -51,6 +51,7 @@ interface Counts {
 interface HealthRow {
   organization_id: string; name: string; health: string;
   expired_count: number; critical_count: number; warning_count: number;
+  threat_count: number; quiet_device_count: number;
   reasons: string[] | null;
 }
 
@@ -162,7 +163,8 @@ export default async function DashboardPage() {
       wants('client_health')
         ? tx<HealthRow[]>`
             SELECT h.organization_id, h.organization_name AS name, h.health,
-                   h.expired_count, h.critical_count, h.warning_count, h.reasons
+                   h.expired_count, h.critical_count, h.warning_count,
+                   h.threat_count, h.quiet_device_count, h.reasons
             FROM v_client_health h
           `
         : [],
@@ -266,6 +268,8 @@ export default async function DashboardPage() {
     expiredCount: row.expired_count,
     criticalCount: row.critical_count,
     warningCount: row.warning_count,
+    threatCount: row.threat_count,
+    quietDeviceCount: row.quiet_device_count,
     reasons: row.reasons,
   }));
 

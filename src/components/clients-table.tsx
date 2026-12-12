@@ -55,6 +55,8 @@ export interface ClientRow extends GridRow {
     expiredCount: number;
     criticalCount: number;
     warningCount: number;
+    threatCount: number;
+    quietDeviceCount: number;
     reasons: string[] | null;
   };
   pinned: boolean;
@@ -139,7 +141,14 @@ export function ClientsTable({
       {
         key: 'health',
         header: 'Health',
-        sortBy: (row) => row.health.expiredCount * 1000 + row.health.criticalCount,
+        // Worst first when sorted descending: threats, then expired, critical,
+        // quiet devices and expiring soon.
+        sortBy: (row) =>
+          row.health.threatCount * 1_000_000 +
+          row.health.expiredCount * 10_000 +
+          row.health.criticalCount * 100 +
+          row.health.quietDeviceCount * 10 +
+          row.health.warningCount,
         cell: (row) => <HealthDot showLabel organizationId={row.id} health={row.health} />,
       },
       {
