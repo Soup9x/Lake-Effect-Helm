@@ -23,7 +23,7 @@
  * reveals nobody asked for.
  */
 import { useCallback, useEffect, useMemo, useState, useTransition } from 'react';
-import { useRouter, useSearchParams } from 'next/navigation';
+import { usePathname, useRouter, useSearchParams } from 'next/navigation';
 import Link from 'next/link';
 import {
   ArchiveRestore, CheckCircle2, CopyPlus, Download, ExternalLink, EyeOff, FolderInput, KeyRound, Lock, Pencil,
@@ -107,6 +107,12 @@ export interface CategoryRecord {
   editSite?: { organizationId: string; values: SiteValues } | undefined;
   /** Values for the category's extra columns (see CategoryGrid's extraColumns). */
   cells?: Record<string, string | null> | undefined;
+  /**
+   * Free-text tags (asset_node.tags, contact.tags, site.tags, document tags).
+   * Given on any row, the list gets a Tags column; each tag narrows the list
+   * to the rows carrying it (?tag=).
+   */
+  tags?: readonly string[] | undefined;
 }
 
 /** A column a category adds beyond the shared four: configurations' OS, IP, serial… */
@@ -189,7 +195,10 @@ export function CategoryGrid({
   locations?: readonly { id: string; name: string }[] | undefined;
 }) {
   const params = useSearchParams();
+  const pathname = usePathname() ?? '';
   const query = params?.get('q') ?? '';
+  const tag = params?.get('tag')?.toLowerCase() ?? '';
+  const showTags = records.some((r) => r.tags !== undefined);
 
   /*
    * ONE DIALOG EACH, driven by which row asked for it, rather than a pair per
@@ -209,6 +218,11 @@ export function CategoryGrid({
 
   // Moving documents (drag and drop, Cut and Paste, Move to…).
   const router = useRouter();
+  const filterByTag = useCallback((next: string) => {
+    const q = new URLSearchParams(params?.toString() ?? '');
+    q.set('tag', next);
+    router.replace(`${pathname}?${q.toString()}`, { scroll: false });
+  }, [params, pathname, router]);
   const [, startTransition] = useTransition();
   const canMove = canWrite && documents !== undefined;
   const [moving, setMoving] = useState<MoveItem[] | null>(null);
@@ -374,7 +388,8 @@ export function CategoryGrid({
 
   const rows = useMemo<Row[]>(
     () =>
-      records.map((record) => ({
+      // ?tag= is exact: "vpn" never matches "vpn-legacy", where the text box would.
+      (tag && showTags ? records.filter((r) => r.tags?.includes(tag)) : records).map((record) => ({
         id: record.id,
         record,
         ...(record.flagged ? { flagged: true } : {}),
@@ -384,13 +399,13 @@ export function CategoryGrid({
           : {}),
         // Lowercased once here rather than per keystroke in the table.
         search: [record.name, record.subtext, record.secondary, record.type, record.extra,
-                 ...Object.values(record.cells ?? {})]
+                 ...Object.values(record.cells ?? {}), ...(record.tags ?? [])]
           .filter(Boolean)
           .join(' ')
           .toLowerCase(),
         actions: actionsFor(record),
       })),
-    [records, actionsFor, canMove],
+    [records, actionsFor, canMove, tag, showTags],
   );
 
   const drag = useMemo(() => {
@@ -487,6 +502,31 @@ export function CategoryGrid({
         sortBy: (r) => r.record.cells?.[c.key]?.toLowerCase() ?? null,
         cell: (r) => <span className="text-ink-muted">{r.record.cells?.[c.key] || '—'}</span>,
       })),
+      ...(showTags
+        ? [{
+            key: 'tags',
+            header: 'Tags',
+            sortBy: (r: Row) => r.record.tags?.join(' ') || null,
+            cell: (r: Row) =>
+              r.record.tags && r.record.tags.length > 0 ? (
+                <span className="flex flex-wrap gap-1">
+                  {r.record.tags.map((t) => (
+                    <button
+                      key={t}
+                      type="button"
+                      onClick={() => filterByTag(t)}
+                      title={`Show only entries tagged ${t}`}
+                      className="rounded"
+                    >
+                      <Badge tone="neutral" className="whitespace-nowrap hover:brightness-95">{t}</Badge>
+                    </button>
+                  ))}
+                </span>
+              ) : (
+                <span className="text-ink-faint">—</span>
+              ),
+          } satisfies Column<Row>]
+        : []),
       {
         key: 'updated',
         header: 'Updated',
@@ -506,7 +546,7 @@ export function CategoryGrid({
         cell: (r) => <span className="text-ink-faint">{r.record.updatedBy || '—'}</span>,
       },
     ] as Column<Row>[]).filter((c) => !(omitColumns as readonly string[] | undefined)?.includes(c.key)),
-    [labels, extraColumns, omitColumns],
+    [labels, extraColumns, omitColumns, showTags, filterByTag],
   );
 
   // The same matcher DataTable filters with, so the count agrees with the rows.

@@ -54,7 +54,7 @@ export function DeviceLifecycleWidget({
                 return (
                   <Link
                     key={tile.key}
-                    href={`/global/lifecycle?issue=${tile.key}`}
+                    href={`/global/lifecycle?issue=${tile.key}#devices`}
                     className="rounded-md border border-border bg-surface-sunken/50 px-3 py-2 hover:border-border-strong"
                   >
                     <div className={cn('text-xl font-semibold tabular-nums',
@@ -70,11 +70,11 @@ export function DeviceLifecycleWidget({
             {windows10 > 0 && (
               <p className="text-ink-muted">
                 {windows10} Windows 10 machine{windows10 === 1 ? '' : 's'}:{' '}
-                <Link href="/global/lifecycle?issue=win11_ok" className="hover:text-brand">
+                <Link href="/global/lifecycle?issue=win11_ok#devices" className="hover:text-brand">
                   <strong className="text-ok">{total.win10Upgradable}</strong> can likely upgrade
                 </Link>
                 ,{' '}
-                <Link href="/global/lifecycle?issue=win11_cpu" className="hover:text-brand">
+                <Link href="/global/lifecycle?issue=win11_cpu#devices" className="hover:text-brand">
                   <strong className="text-sev-warning">{total.byIssue.win11_cpu}</strong> likely need replacing
                 </Link>
                 .
@@ -95,7 +95,11 @@ export function DeviceLifecycleWidget({
                       >
                         {c.organizationName}
                       </Link>
-                      {c.byIssue.os_eol > 0 && <Badge tone="danger">{c.byIssue.os_eol} OS out of support</Badge>}
+                      {c.byIssue.os_eol > 0 && (
+                        <Link href={`/global/lifecycle?client=${c.organizationId}&issue=os_eol#devices`}>
+                          <Badge tone="danger" className="hover:brightness-95">{c.byIssue.os_eol} OS out of support</Badge>
+                        </Link>
+                      )}
                       <span className="shrink-0 text-xs text-ink-faint tabular-nums">
                         {c.atRisk} of {c.devices}
                       </span>

@@ -24,7 +24,7 @@ export interface WorkerRow {
 export interface TenantSummary {
   name: string;
   slug: string;
-  /** Team default zone for showing dates (1580). */
+  /** Team default zone for showing dates (1600). */
   timezone: string;
   /**
    * Mirrors the routes' `tenant:write` gate so a control is only offered to
@@ -68,7 +68,7 @@ export async function readTenantSummary(tx: HelmTx, actorId: string): Promise<Te
  * The zone names this server knows, for a time zone picker.
  *
  * From the database so a picker cannot offer a zone the triggers in 0630 and
- * 1580 would refuse (a browser with newer tzdata otherwise could). Filtered to
+ * 1600 would refuse (a browser with newer tzdata otherwise could). Filtered to
  * the Region/City shape, plus UTC itself: pg_timezone_names also carries legacy
  * aliases, POSIX strings and abbreviations nobody means.
  */

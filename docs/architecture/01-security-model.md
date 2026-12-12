@@ -46,7 +46,7 @@ a device row cannot attach to a node declared as an SSL certificate.
 ### 2.2 Row-Level Security
 
 Every table carrying `tenant_id` has RLS **enabled and forced**, with per-command
-policies resolving against transaction-local session variables.
+policies resolving against the transaction's sealed session context (§3).
 
 Two conventions, both load-bearing:
 
@@ -80,28 +80,71 @@ Nothing relies on them for correctness.
 
 ```
 BEGIN;
-SELECT helm.set_session_context(tenant_id, actor_id, 'user', request_id, ip, ua);
+SELECT helm.set_session_context(tenant_id, actor_id, 'user', request_id, ip, ua,
+                                api_token_id, proof);
   ... all request queries ...
 COMMIT;
 ```
 
 `helm.set_session_context()` is `SECURITY DEFINER` and derives role, rank,
 organisation scope and the effective permission set **from the database**. The
-caller supplies only an identity and request metadata. It cannot assert "I am a
+caller supplies only an identity, the credential that proves it, and request
+metadata. It cannot assert "I am a
 super admin" or "my scope is every organisation" — those come from the
 `membership` row.
 
-It refuses to run outside an explicit transaction. `SET LOCAL` outside a
-transaction evaporates after the statement, and under a transaction-pooling proxy
-a context set without `BEGIN` could be inherited by another tenant's request on
-the same backend. The check (`helm.assert_in_transaction()`) compares
-`xact_start` to `query_start` in `pg_stat_activity`.
+**The context is sealed (1570).** The resolved context is written to
+`helm.session_seal`, one row per connection, which no runtime role can read or
+write; only `set_session_context()` writes it and only `helm.sealed()` reads it.
+A row counts only for the transaction that wrote it (`pg_current_xact_id()`) on
+the server run that wrote it (`pg_postmaster_start_time()`), so the context ends
+at `COMMIT` or `ROLLBACK`, cannot reach the next request on a pooled connection,
+and a row restored from a backup matches nothing. Before 1570 the context was a
+set of `helm.*` custom settings, which any statement could `SET`; those settings
+are no longer written or read.
+
+**It opens only for the request's own sign-in (1590).** The last argument is
+the credential the request arrived with: the session cookie's token, or the
+API token. Called by the web app (`helm_app`), `set_session_context()` opens a
+context only for whoever that credential belongs to: the user of an unexpired
+`auth_session` row, or the user or service account of a live API token in that
+tenant. With a token, the context is narrowed to the token's scopes even when
+the caller did not pass the token's id. The database keeps only SHA-256
+digests of both (§7.6), so injected SQL has no way to produce one for somebody
+else. Every failure gets the same refusal, so a caller learns nothing about
+which check it failed. The worker, key administration and the auditor are not
+asked (§6).
+
+In the application, `withTenant()` sends the credential
+(`src/lib/db/credential.ts`): the API route wrappers record the request's
+bearer token or session cookie, and pages and server actions read them from
+`next/headers`. The development sign-in bypass mints a real session for the
+same reason (`src/lib/auth/bootstrap.ts`).
+
+It refuses to run outside an explicit transaction, because a context opened by a
+single statement would end with that statement. The check
+(`helm.assert_in_transaction()`) compares `xact_start` to `query_start` in
+`pg_stat_activity`.
+
+Everything reads the context through the accessors: `helm.current_tenant_id()`,
+`current_actor_id()`, `has_permission()`, `org_in_scope()`, `is_tenant_wide()`
+and the rest. **Policies read it once per statement**, as an InitPlan:
+
+```sql
+tenant_id = (SELECT helm.current_tenant_id())
+AND helm.org_visible((SELECT helm.is_tenant_wide()),
+                     (SELECT helm.current_org_ids()), organization_id)
+```
+
+A policy that called the accessors directly would call them for every row it
+looked at; on 100,000 assets that was 285 ms against 10 ms. `db/tests/security.sql`
+fails on a policy written the per-row way.
 
 Organisation scope uses an explicit sentinel rather than NULL:
 
-| `helm.org_scope` | Meaning |
+| Scope | Meaning |
 | --- | --- |
-| unset or `''` | **No organisations.** Fail closed. |
+| none, or `''` | **No organisations.** Fail closed. |
 | `'*'` | Every organisation in the tenant (MSP staff). |
 | `'uuid,uuid'` | Exactly those organisations (co-managed client users). |
 
@@ -698,6 +741,16 @@ one attribute silently disables every policy in the system.
 The table says five roles' worth of the model; `helm_worker` is a member of
 `helm_app` and adds only the cross-tenant backlog enumerators.
 
+**Who must show a sign-in (1590).** `set_session_context()` asks `helm_app`
+for the request's credential (§3). It does not ask `helm_worker`,
+`helm_key_admin`, `helm_auditor` or a superuser, which open contexts for jobs,
+scripts and reports that nobody is signed in to. It tells them apart by
+`session_user`, the role the connection logged in as, which `SET ROLE` cannot
+change, and `helm_app` is a member of none of the three. So the worker process
+serves the default pool from `helm_worker` (`src/workers/main.ts`), and the
+UniFi webhook, which the controller's signature authenticates rather than a
+sign-in, applies its events as the worker, the same way the poll does.
+
 Assertions at the end of `0220_grants.sql` verify each of these negatives at
 migration time rather than leaving them to a penetration test.
 
@@ -755,28 +808,32 @@ used by `pnpm db:migrate` and by nothing at request time.
 Stated because planning around an overstated guarantee is worse than planning
 around a known gap.
 
-### 7.1 GUC-based RLS and SQL injection
+### 7.1 The session context and SQL injection
 
-Session variables defend against **application logic errors** — a forgotten
-`WHERE`, a mis-scoped join, an ORM helper that ignores the tenant. They do not
-defend against an attacker who can execute arbitrary SQL as a runtime role, for
-two reasons:
+The session context defends against **application logic errors** — a forgotten
+`WHERE`, a mis-scoped join, an ORM helper that ignores the tenant. Against an
+attacker who can execute arbitrary SQL as the request role, it now holds in the
+two ways it once did not:
 
-* **The settings can be overwritten.** `set_session_context()` writes ordinary
-  `helm.*` session settings, and a later `SET LOCAL` in the same transaction can
-  replace any of them: tenant, actor, organisation scope, permissions, step-up.
-  Every policy reads them back, `has_permission()` included, and so do the
-  `SECURITY DEFINER` functions, `reveal_secret()` and `audit()` among them. The
-  deep review of 2026-12-11 (D3) reproduced it: two `SET LOCAL` lines, and a
-  reveal in another tenant was granted and audited under that tenant's
-  administrator. (The header of `0030` claimed the worst an injected `SET` could
-  do was claim a rank. That was wrong; the comment on the function now says
-  so.)
-* **The actor is taken on trust.** `set_session_context()` checks that the
-  actor is an active member and derives role, scope and permissions from the
-  database, so the application cannot hand it an invented role. It cannot tell
-  whether that member is the one signed in, so injected SQL can open a context
-  as any member whose id it can find.
+* **The context cannot be overwritten (since 1570).** Until 1570 the context was
+  a set of ordinary `helm.*` session settings, and a later `SET LOCAL` in the
+  same transaction could replace any of them: tenant, actor, organisation scope,
+  permissions, step-up. The deep review of 2026-12-11 (D3) reproduced it: two
+  `SET LOCAL` lines, and a reveal in another tenant was granted and audited
+  under that tenant's administrator. The context is now sealed (§3), and
+  `db/tests/security.sql` section 55 repeats that reproduction and expects
+  nothing to change.
+* **The actor must be the one signed in (since 1590).** Until 1590
+  `set_session_context()` checked that the actor was an active member and
+  derived role, scope and permissions from the database, but took the actor id
+  itself on trust: injected SQL could open a genuine context for any member
+  whose id it could find, a rival MSP's administrator included. It now asks
+  the web app for the request's own session or API token and opens a context
+  only for that credential's owner (§3). Injected SQL can still act as the
+  person whose request it arrived in, which that person could do anyway; it
+  can no longer become anybody else. `db/tests/security.sql` section 56 tries
+  a missing, invented, expired and borrowed credential, and a token from
+  another tenant, and expects each to be refused.
 
 What still holds against injected SQL as `helm_app`:
 
@@ -796,11 +853,12 @@ Mitigations in force: parameterised queries everywhere (postgres.js tagged
 templates and Drizzle; the two `tx.unsafe()` calls take a column name from a
 fixed map), and no `BYPASSRLS`.
 
-Closing this needs both halves: seal the context, so the policies honour only
-settings `set_session_context()` wrote, and bind `set_session_context()` to the
-sign-in, so it opens a context only for whoever actually authenticated. Either
-alone leaves the other door open. Not built yet; it matters most before Helm
-hosts more than one MSP.
+Closing this needed both halves: seal the context (1570) and bind
+`set_session_context()` to the sign-in (1590), so it opens a context only for
+whoever actually authenticated. Both are done. What is left is the reach of the
+request itself: injected SQL runs with the signed-in person's own permissions,
+and the roles that are not asked for a sign-in (the worker, key administration
+and the auditor) are trusted to name their actor correctly.
 
 For deployments that want a harder boundary, the options are a database role per
 tenant with `SET ROLE`, or a data-access proxy. Both cost operational complexity

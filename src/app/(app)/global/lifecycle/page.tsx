@@ -82,15 +82,29 @@ export default async function LifecyclePage({
   const shown = sortForAction(devices.filter((d) => matchesFilter(d, filter)));
   const clientName = client ? clients.find((c) => c.id === client)?.name : null;
 
-  const href = (next: { issue?: IssueFilter; client?: string | null }) => {
+  /*
+   * A count links to the list it counts. Once narrowed, the list is drawn
+   * straight under the tiles (it used to sit below the By client table, a
+   * screen or more down on a real tenant, so a click on a tile looked dead).
+   * Links from further down the page, and from the dashboard widget and a
+   * client's card, also jump to it with #devices.
+   */
+  const href = (next: { issue?: IssueFilter; client?: string | null; jump?: boolean }) => {
     const query = new URLSearchParams();
     const c = next.client === undefined ? client : next.client;
     if (c) query.set('client', c);
     const i = next.issue ?? filter;
     if (i !== 'risk') query.set('issue', i);
     const s = query.toString();
-    return s ? `/global/lifecycle?${s}` : '/global/lifecycle';
+    const hash = next.jump ? '#devices' : '';
+    return `${s ? `/global/lifecycle?${s}` : '/global/lifecycle'}${hash}`;
   };
+  // A count was clicked: the list comes first, and the client table below it
+  // keeps only the clients that have some of what is being looked at.
+  const narrowed = filter !== 'risk' && filter !== 'all';
+  const clientRows = narrowed && (COUNTED as readonly string[]).includes(filter)
+    ? perClient.filter((row) => row.byIssue[filter as CountedKey] > 0)
+    : perClient;
   const csvQuery = new URLSearchParams();
   if (client) csvQuery.set('client', client);
   if (filter !== 'risk') csvQuery.set('issue', filter);
@@ -104,6 +118,96 @@ export default async function LifecyclePage({
   };
   const windows10 = devices.filter((d) => d.lifecycle.os.isWindows10);
   const win10Replace = total.byIssue.win11_cpu;
+
+  const listCard = (
+    <Card id="devices" className="scroll-mt-16">
+      <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
+        <CardTitle>
+          {ISSUE_FILTER_LABELS[filter]}
+          <span className="ml-2 text-sm font-normal text-ink-faint">{shown.length}</span>
+          {clientName && <span className="ml-2 text-sm font-normal text-ink-muted">at {clientName}</span>}
+          {(narrowed || client) && (
+            <Link href={href({ issue: 'risk', client: null })}
+              className="ml-3 text-xs font-normal text-brand hover:underline">
+              Clear filter
+            </Link>
+          )}
+        </CardTitle>
+        <LifecycleFilters
+          clients={clients}
+          issues={ISSUE_FILTERS.map((value) => ({
+            value, label: ISSUE_FILTER_LABELS[value],
+            ...(counts[value] !== undefined ? { count: counts[value] } : {}),
+          }))}
+        />
+      </CardHeader>
+      <CardContent className="p-0">
+        {shown.length === 0 ? (
+          <div className="flex flex-col items-center gap-2 py-10 text-center">
+            <HardDrive className="size-6 text-ink-faint" aria-hidden />
+            <p className="text-sm text-ink-muted">
+              {devices.length === 0
+                ? 'No devices documented yet. They appear here once an integration syncs them or someone adds one.'
+                : 'Nothing matches. Choose “Every device” to see them all.'}
+            </p>
+          </div>
+        ) : (
+          <DeviceTable devices={shown.slice(0, PAGE_ROWS)} showClient={!client} />
+        )}
+        {shown.length > PAGE_ROWS && (
+          <p className="border-t border-border px-4 py-2 text-xs text-ink-faint">
+            Showing the first {PAGE_ROWS} of {shown.length}. Download the CSV for all of them.
+          </p>
+        )}
+      </CardContent>
+    </Card>
+  );
+  const byClientCard = !client && clientRows.length > (narrowed ? 0 : 1) && (
+      <Card>
+        <CardHeader><CardTitle>{narrowed ? `By client: ${ISSUE_FILTER_LABELS[filter]}` : 'By client'}</CardTitle></CardHeader>
+        <CardContent className="overflow-x-auto p-0">
+          <table className="w-full text-sm">
+            <thead>
+              <tr className="border-b border-border text-xs uppercase tracking-wide text-ink-faint">
+                <th className="px-4 py-2 text-left font-medium">Client</th>
+                <th className="px-3 py-2 text-right font-medium">Devices</th>
+                {COUNTED.map((key) => (
+                  <th key={key} className="px-3 py-2 text-right font-medium">{TILE_LABEL[key]}</th>
+                ))}
+              </tr>
+            </thead>
+            <tbody>
+              {clientRows.map((row) => (
+                <tr key={row.organizationId} className="border-b border-border last:border-0 hover:bg-surface-sunken">
+                  <td className="px-4 py-2">
+                    <Link href={href({ client: row.organizationId, jump: true })} className="text-ink hover:underline">
+                      {row.organizationName}
+                    </Link>
+                  </td>
+                  <td className="px-3 py-2 text-right tabular-nums text-ink-muted">{row.devices}</td>
+                  {COUNTED.map((key) => {
+                    const n = row.byIssue[key];
+                    return (
+                      <td key={key} className="px-3 py-2 text-right tabular-nums">
+                        {n === 0 ? <span className="text-ink-faint">0</span> : (
+                          <Link
+                            href={href({ client: row.organizationId, issue: key, jump: true })}
+                            className={cn('font-medium hover:underline',
+                              TILE_TONE[key] === 'danger' ? 'text-danger' : 'text-sev-warning')}
+                          >
+                            {n}
+                          </Link>
+                        )}
+                      </td>
+                    );
+                  })}
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </CardContent>
+      </Card>
+    );
 
   return (
     <>
@@ -165,87 +269,7 @@ export default async function LifecyclePage({
           </Card>
         )}
 
-        {!client && perClient.length > 1 && (
-          <Card>
-            <CardHeader><CardTitle>By client</CardTitle></CardHeader>
-            <CardContent className="overflow-x-auto p-0">
-              <table className="w-full text-sm">
-                <thead>
-                  <tr className="border-b border-border text-xs uppercase tracking-wide text-ink-faint">
-                    <th className="px-4 py-2 text-left font-medium">Client</th>
-                    <th className="px-3 py-2 text-right font-medium">Devices</th>
-                    {COUNTED.map((key) => (
-                      <th key={key} className="px-3 py-2 text-right font-medium">{TILE_LABEL[key]}</th>
-                    ))}
-                  </tr>
-                </thead>
-                <tbody>
-                  {perClient.map((row) => (
-                    <tr key={row.organizationId} className="border-b border-border last:border-0 hover:bg-surface-sunken">
-                      <td className="px-4 py-2">
-                        <Link href={href({ client: row.organizationId })} className="text-ink hover:underline">
-                          {row.organizationName}
-                        </Link>
-                      </td>
-                      <td className="px-3 py-2 text-right tabular-nums text-ink-muted">{row.devices}</td>
-                      {COUNTED.map((key) => {
-                        const n = row.byIssue[key];
-                        return (
-                          <td key={key} className="px-3 py-2 text-right tabular-nums">
-                            {n === 0 ? <span className="text-ink-faint">0</span> : (
-                              <Link
-                                href={href({ client: row.organizationId, issue: key })}
-                                className={cn('font-medium hover:underline',
-                                  TILE_TONE[key] === 'danger' ? 'text-danger' : 'text-sev-warning')}
-                              >
-                                {n}
-                              </Link>
-                            )}
-                          </td>
-                        );
-                      })}
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </CardContent>
-          </Card>
-        )}
-
-        <Card>
-          <CardHeader className="flex flex-row flex-wrap items-center justify-between gap-3">
-            <CardTitle>
-              {ISSUE_FILTER_LABELS[filter]}
-              <span className="ml-2 text-sm font-normal text-ink-faint">{shown.length}</span>
-            </CardTitle>
-            <LifecycleFilters
-              clients={clients}
-              issues={ISSUE_FILTERS.map((value) => ({
-                value, label: ISSUE_FILTER_LABELS[value],
-                ...(counts[value] !== undefined ? { count: counts[value] } : {}),
-              }))}
-            />
-          </CardHeader>
-          <CardContent className="p-0">
-            {shown.length === 0 ? (
-              <div className="flex flex-col items-center gap-2 py-10 text-center">
-                <HardDrive className="size-6 text-ink-faint" aria-hidden />
-                <p className="text-sm text-ink-muted">
-                  {devices.length === 0
-                    ? 'No devices documented yet. They appear here once an integration syncs them or someone adds one.'
-                    : 'Nothing matches. Choose “Every device” to see them all.'}
-                </p>
-              </div>
-            ) : (
-              <DeviceTable devices={shown.slice(0, PAGE_ROWS)} showClient={!client} />
-            )}
-            {shown.length > PAGE_ROWS && (
-              <p className="border-t border-border px-4 py-2 text-xs text-ink-faint">
-                Showing the first {PAGE_ROWS} of {shown.length}. Download the CSV for all of them.
-              </p>
-            )}
-          </CardContent>
-        </Card>
+        {narrowed ? <>{listCard}{byClientCard}</> : <>{byClientCard}{listCard}</>}
 
         <p className="text-xs text-ink-faint">
           Support dates are Microsoft’s, Canonical’s, Debian’s and Proxmox’s published end dates, checked

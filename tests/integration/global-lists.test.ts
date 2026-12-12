@@ -1,5 +1,5 @@
 /**
- * The Global tab's Assets, Configurations and Credentials lists: every client's
+ * The Global tab's Assets and Credentials lists: every client's
  * entries in one grid, narrowed by filters read from the URL.
  *
  * What is worth asserting is that each filter narrows what it names and no
@@ -11,8 +11,7 @@
 import { afterAll, beforeAll, describe, expect, it } from 'vitest';
 import { withTenant } from '../../src/lib/db/client';
 import {
-  listGlobalAssets, listGlobalConfigurations, listGlobalCredentials,
-  readAssetFilters, readConfigurationFilters, readCredentialFilters,
+  listGlobalAssets, listGlobalCredentials, readAssetFilters, readCredentialFilters,
 } from '../../src/lib/global/lists';
 import { connectPools, disconnectPools, IDS, resetDatabase } from './harness';
 
@@ -22,8 +21,9 @@ const asAcmeViewer: Actor = { tenantId: IDS.tenant1, actorId: IDS.acmeViewer, ac
 
 const assets = (search: Record<string, string>, actor = asAdmin) =>
   withTenant(actor, (tx) => listGlobalAssets(tx, readAssetFilters(search)));
+// Configurations is Assets narrowed to devices (Global → Configurations redirects there).
 const configurations = (search: Record<string, string>, actor = asAdmin) =>
-  withTenant(actor, (tx) => listGlobalConfigurations(tx, readConfigurationFilters(search)));
+  assets({ ...search, type: 'device' }, actor);
 const credentials = (search: Record<string, string>, actor = asAdmin) =>
   withTenant(actor, (tx) => listGlobalCredentials(tx, readCredentialFilters(search)));
 const names = (rows: { name: string }[]) => rows.map((r) => r.name);
@@ -94,23 +94,42 @@ describe('the Assets list', () => {
   });
 });
 
-describe('the Configurations list', () => {
+describe('Assets narrowed to Configurations', () => {
   it('lists configurations only, across clients', async () => {
     expect(names(await configurations({})).sort()).toEqual(['ACME-DC01', 'acme-fw-01', 'globex-app-01'].sort());
   });
 
   it('narrows by device type and by client together', async () => {
-    expect(names(await configurations({ type: 'server' })).sort()).toEqual(['ACME-DC01', 'globex-app-01'].sort());
-    expect(names(await configurations({ type: 'server', client: IDS.orgAcme }))).toEqual(['ACME-DC01']);
+    expect(names(await configurations({ device: 'server' })).sort()).toEqual(['ACME-DC01', 'globex-app-01'].sort());
+    expect(names(await configurations({ device: 'server', client: IDS.orgAcme }))).toEqual(['ACME-DC01']);
   });
 
   it('carries what the grid shows: the client, the serial number', async () => {
-    const [fw] = await configurations({ type: 'firewall' });
+    const [fw] = await configurations({ device: 'firewall' });
     expect(fw).toMatchObject({ name: 'acme-fw-01', organization_name: expect.any(String), serial_number: 'FGT60F0001' });
   });
 
   it('ignores a location without a client, which could name anybody’s', async () => {
-    expect(readConfigurationFilters({ site: IDS.orgAcme }).site).toBeNull();
+    expect(readAssetFilters({ type: 'device', site: IDS.orgAcme }).site).toBeNull();
+  });
+
+  it('ignores a device type unless the list is narrowed to devices', async () => {
+    expect(readAssetFilters({ device: 'server' }).deviceType).toBeNull();
+    expect(readAssetFilters({ type: 'device', device: 'not-a-type' }).deviceType).toBeNull();
+    expect(readAssetFilters({ type: 'device', device: 'server' }).deviceType).toBe('server');
+  });
+});
+
+describe('the tag filter', () => {
+  it('narrows to entries carrying the tag, exactly and case-insensitively', async () => {
+    await withTenant(asAdmin, (tx) => tx`
+      UPDATE asset_node SET tags = ARRAY['edge', 'critical'] WHERE name = 'acme-fw-01'
+    `);
+    expect(names(await assets({ tag: 'Edge' }))).toEqual(['acme-fw-01']);
+    expect(names(await assets({ tag: 'edg' }))).toEqual([]);
+    const [fw] = await assets({ tag: 'critical' });
+    expect(fw?.tags).toEqual(['edge', 'critical']);
+    expect(names(await credentials({ tag: 'edge' }))).toEqual([]);
   });
 });
 
@@ -133,7 +152,7 @@ describe('the Credentials list', () => {
     expect(Object.keys(row!).sort()).toEqual([
       'archived', 'credential_type', 'has_totp', 'id', 'is_internal_only', 'min_role_rank', 'name',
       'organization_id', 'organization_name', 'requires_reason', 'requires_step_up', 'secret_id',
-      'secret_label', 'sensitivity', 'site_name', 'status', 'updated_at', 'updated_by_name', 'url', 'username',
+      'secret_label', 'sensitivity', 'site_name', 'status', 'tags', 'updated_at', 'updated_by_name', 'url', 'username',
     ]);
   });
 

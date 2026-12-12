@@ -25,6 +25,7 @@ import {
   IDS,
   resetDatabase,
   superuserSql,
+  TEST_CREDENTIAL_AGENT,
   type Harness,
 } from './harness';
 
@@ -89,11 +90,17 @@ async function makeSession(
   }
 }
 
+/**
+ * The person's own sessions. Not the one the harness signs them in with for a
+ * request that brings no cookie (1590): a real browser would be using one of
+ * theirs, and these tests are about the ones they made.
+ */
 async function sessionCount(userId: string): Promise<number> {
   const sql = superuserSql();
   try {
     const [row] = await sql<{ n: number }[]>`
-      SELECT count(*)::int AS n FROM auth_session WHERE user_id = ${userId}::uuid
+      SELECT count(*)::int AS n FROM auth_session
+      WHERE user_id = ${userId}::uuid AND user_agent IS DISTINCT FROM ${TEST_CREDENTIAL_AGENT}
     `;
     return row!.n;
   } finally {
@@ -378,18 +385,20 @@ async function mySessions(userId: string) {
   const sql = superuserSql();
   try {
     // As the app role would see them: the function resolves the actor from the
-    // session GUC, so the GUC is what decides whose sessions come back.
-    await sql`SELECT set_config('helm.actor_id', ${userId}, false)`;
-    return await sql<
-      {
-        session_ref: string;
-        created_at: Date;
-        expires: Date;
-        auth_method: string;
-        ip: string | null;
-        user_agent: string | null;
-      }[]
-    >`SELECT * FROM helm.my_sessions()`;
+    // session context, so the context is what decides whose sessions come back.
+    return await sql.begin(async (tx) => {
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${userId}::uuid)`;
+      return tx<
+        {
+          session_ref: string;
+          created_at: Date;
+          expires: Date;
+          auth_method: string;
+          ip: string | null;
+          user_agent: string | null;
+        }[]
+      >`SELECT * FROM helm.my_sessions()`;
+    });
   } finally {
     await sql.end({ timeout: 5 });
   }

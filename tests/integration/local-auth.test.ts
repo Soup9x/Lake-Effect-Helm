@@ -36,6 +36,7 @@ import {
   disconnectPools,
   IDS,
   resetDatabase,
+  signInAs,
   superuserSql,
 } from './harness';
 
@@ -696,7 +697,7 @@ describe('privilege separation', () => {
     // fails only when somebody opens the page.
     const app = db('app');
     const rows = await app.begin(async (tx) => {
-      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid)`;
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid, p_proof => ${await signInAs(IDS.tenant1, IDS.admin1)}::text)`;
       return tx<{ user_id: string; must_change: boolean }[]>`
         SELECT * FROM v_my_local_credential
       `;
@@ -710,7 +711,7 @@ describe('privilege separation', () => {
   it('shows an administrator who holds a local password, without any hash', async () => {
     const app = db('app');
     const rows = await app.begin(async (tx) => {
-      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid)`;
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid, p_proof => ${await signInAs(IDS.tenant1, IDS.admin1)}::text)`;
       return tx<{ email: string; must_change: boolean }[]>`
         SELECT * FROM v_local_credential_status ORDER BY email
       `;
@@ -725,7 +726,7 @@ describe('privilege separation', () => {
 
     const app = db('app');
     const rows = await app.begin(async (tx) => {
-      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid)`;
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.admin1}::uuid, p_proof => ${await signInAs(IDS.tenant1, IDS.admin1)}::text)`;
       return tx<{ email: string }[]>`SELECT email FROM v_local_credential_status`;
     });
 
@@ -738,7 +739,7 @@ describe('privilege separation', () => {
     // A tier-one technician holds user:read and can see who in their own MSP
     // has a local password — that is what the view is for.
     const technician = await app.begin(async (tx) => {
-      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.tech1}::uuid)`;
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.tech1}::uuid, p_proof => ${await signInAs(IDS.tenant1, IDS.tech1)}::text)`;
       return tx<{ email: string }[]>`SELECT email FROM v_local_credential_status`;
     });
     expect(technician.map((r) => r.email)).toEqual([EMAIL]);
@@ -746,7 +747,7 @@ describe('privilege separation', () => {
     // A client's read-only user does not, and gets nothing back — not a roster
     // of who can still get in during an outage.
     const viewer = await app.begin(async (tx) => {
-      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.acmeViewer}::uuid)`;
+      await tx`SELECT helm.set_session_context(${IDS.tenant1}::uuid, ${IDS.acmeViewer}::uuid, p_proof => ${await signInAs(IDS.tenant1, IDS.acmeViewer)}::text)`;
       return tx<{ email: string }[]>`SELECT email FROM v_local_credential_status`;
     });
     expect(viewer.length).toBe(0);

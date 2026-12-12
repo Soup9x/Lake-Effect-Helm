@@ -21,8 +21,8 @@ interface OrganizationQueryRow {
   is_msp_internal: boolean;
   industry: string | null;
   logo_url: string | null;
-  /** Whether 0680's organization_logo holds bytes for this client. */
-  has_logo: boolean;
+  /** First 16 hex digits of organization_logo's sha256, or null: no uploaded logo. */
+  logo_version: string | null;
   tags: string[];
   site_count: string;
   asset_count: string;
@@ -87,7 +87,8 @@ export default async function OrganizationsPage({
         -- One bit per row rather than a join: the bytes are served by their own
         -- route and organization_logo is RLS-scoped in its own right, so a
         -- client this reader cannot see contributes nothing here either.
-        EXISTS (SELECT 1 FROM organization_logo l WHERE l.organization_id = o.id) AS has_logo,
+        (SELECT left(encode(l.content_sha256, 'hex'), 16) FROM organization_logo l
+          WHERE l.organization_id = o.id) AS logo_version,
         (SELECT count(*) FROM site s
           WHERE s.organization_id = o.id AND s.deleted_at IS NULL AND s.archived_at IS NULL) AS site_count,
         (SELECT count(*) FROM asset_node n
@@ -144,7 +145,7 @@ export default async function OrganizationsPage({
     relationship: org.relationship,
     isMspInternal: org.is_msp_internal,
     industry: org.industry,
-    logoUrl: logoSrc(org.id, org.has_logo, org.logo_url),
+    logoUrl: logoSrc(org.id, org.logo_version, org.logo_url),
     tags: org.tags,
     siteCount: Number(org.site_count),
     assetCount: Number(org.asset_count),
@@ -166,7 +167,7 @@ export default async function OrganizationsPage({
   // falls back to initials rather than to nothing. Resolved through the same
   // helper as the table, so an uploaded logo wins in both places.
   const logos = new Map(
-    organizations.map((o) => [o.id, logoSrc(o.id, o.has_logo, o.logo_url)]),
+    organizations.map((o) => [o.id, logoSrc(o.id, o.logo_version, o.logo_url)]),
   );
 
   return (

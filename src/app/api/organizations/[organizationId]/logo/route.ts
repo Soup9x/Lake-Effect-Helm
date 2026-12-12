@@ -48,12 +48,21 @@ export const GET = serviceRoute(async ({ params, request, actor }) => {
   if (!found) throw ApiError.notFound('this client has no logo');
 
   const etag = `"${found.sha256}"`;
+  // A URL that names this exact version (?v=<sha prefix>, from logoSrc) can
+  // be kept for a year: if the logo changes, the page links a new URL. Without
+  // it the browser asks again on every page, and every row of the clients
+  // list waits for that round trip before its logo appears.
+  const version = new URL(request.url).searchParams.get('v');
+  const pinned = version !== null && version.length >= 8 && found.sha256.startsWith(version);
+  const cacheControl = pinned
+    ? 'private, max-age=31536000, immutable'
+    : 'private, max-age=0, must-revalidate';
   // Answered before the bytes go on the wire. A 304 is the common case on any
   // page that lists clients, and it costs one header comparison.
   if (request.headers.get('if-none-match') === etag) {
     return new Response(null, {
       status: 304,
-      headers: { etag, 'cache-control': 'private, max-age=0, must-revalidate' },
+      headers: { etag, 'cache-control': cacheControl },
     });
   }
 
@@ -63,7 +72,7 @@ export const GET = serviceRoute(async ({ params, request, actor }) => {
       'content-type': found.contentType,
       'content-length': String(found.bytes.length),
       etag,
-      'cache-control': 'private, max-age=0, must-revalidate, no-transform',
+      'cache-control': `${cacheControl}, no-transform`,
       'x-content-type-options': 'nosniff',
       // Belt and braces for the one format that is refused anyway: if an SVG
       // ever reached this response, a restrictive CSP stops it executing.

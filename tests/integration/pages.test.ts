@@ -761,10 +761,17 @@ const PAGES: { name: string; load: () => Promise<unknown> }[] = [
       }),
   },
   {
-    name: 'the Global Configurations list',
+    name: 'the Global Assets list, narrowed to Configurations (what Global → Configurations was)',
     load: async () =>
-      (await import('../../src/app/(app)/global/configurations/page')).default({
-        searchParams: p({ client: IDS.orgAcme, site: siteId, type: 'firewall' }),
+      (await import('../../src/app/(app)/global/assets/page')).default({
+        searchParams: p({ client: IDS.orgAcme, site: siteId, type: 'device', device: 'firewall', tag: 'edge' }),
+      }),
+  },
+  {
+    name: 'the Device lifecycle page, narrowed to one count',
+    load: async () =>
+      (await import('../../src/app/(app)/global/lifecycle/page')).default({
+        searchParams: p({ issue: 'os_eol' }),
       }),
   },
   {
@@ -1443,7 +1450,7 @@ describe('which logo the pages load', () => {
     expect(table, 'the clients list should render a ClientsTable').toBeTruthy();
     const rows = table!.clients as { id: string; logoUrl: string | null }[];
     const acme = rows.find((row) => row.id === IDS.orgAcme);
-    expect(acme?.logoUrl).toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+    expect(acme?.logoUrl).toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 
   it('prefers the upload over a pasted URL, on the list and the client page', async () => {
@@ -1461,7 +1468,7 @@ describe('which logo the pages load', () => {
     const rows = (propsOf(await listPage(), 'ClientsTable')!.clients) as
       { id: string; logoUrl: string | null }[];
     expect(rows.find((row) => row.id === IDS.orgAcme)?.logoUrl)
-      .toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+      .toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
 
     const control = propsOf(
       await (await import('../../src/app/(app)/organizations/[organizationId]/page')).default({
@@ -1471,7 +1478,7 @@ describe('which logo the pages load', () => {
     );
     expect(control, 'the client page should render a LogoControl').toBeTruthy();
     expect(control!.src, 'the two pages disagreed about which logo to load')
-      .toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+      .toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 
   it('falls back to the pasted URL when nothing is uploaded', async () => {
@@ -1498,7 +1505,7 @@ describe('which logo the pages load', () => {
     const strip = propsOf(await listPage(), 'ClientStrip');
     expect(strip, 'the clients list should render a ClientStrip').toBeTruthy();
     const logos = strip!.logos as Map<string, string | null>;
-    expect(logos.get(IDS.orgAcme)).toBe(`/api/organizations/${IDS.orgAcme}/logo`);
+    expect(logos.get(IDS.orgAcme)).toBe(`/api/organizations/${IDS.orgAcme}/logo?v=abababababababab`);
   });
 });
 
@@ -1782,6 +1789,19 @@ describe('a malformed id in the path', () => {
       );
     });
   }
+});
+
+describe('Global → Configurations', () => {
+  // Folded into Global → Assets (2026-12-12): it renders nothing of its own,
+  // so it is not in PAGES; an old link lands on Assets with its filters.
+  it('redirects to Assets narrowed to devices, keeping its filters', async () => {
+    await expect(
+      (await import('../../src/app/(app)/global/configurations/page')).default({
+        searchParams: p({ client: IDS.orgAcme, type: 'firewall' }),
+      }),
+    ).rejects.toSatisfy((error: unknown) => String((error as { digest?: string }).digest)
+      .includes(`/global/assets?client=${IDS.orgAcme}&device=firewall&type=device`));
+  });
 });
 
 /** Every CardTitle's text in a rendered tree, in order. */

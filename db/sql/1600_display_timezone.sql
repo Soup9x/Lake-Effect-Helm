@@ -1,5 +1,5 @@
 -- =============================================================================
--- 1580 — the time zone dates are shown in.
+-- 1600 — the time zone dates are shown in.
 --
 -- Until now every date in Helm rendered in UTC. app_user.timezone (0630) only
 -- added a local reading beside your own sign-in sessions. Now:

@@ -45,20 +45,18 @@ export default async function ExportsPage({
   const params = await searchParams;
   const actor = actorOf(identity);
 
-  const [exports, { organizations, permissions }] = await Promise.all([
+  const [exports, { organizations, canExportSecrets }] = await Promise.all([
     getExportService().list(actor, { limit: 100 }),
     withTenant(actor, async (tx) => {
       const [organizationRows, permissionRows] = await Promise.all([
         tx<{ id: string; name: string }[]>`
           SELECT id, name FROM organization WHERE deleted_at IS NULL ORDER BY name
         `,
-        tx<{ permissions: string[] }[]>`
-          SELECT string_to_array(current_setting('helm.permissions', true), ',') AS permissions
-        `,
+        tx<{ allowed: boolean }[]>`SELECT helm.has_permission('secret:export') AS allowed`,
       ]);
       return {
         organizations: organizationRows,
-        permissions: new Set(permissionRows[0]?.permissions ?? []),
+        canExportSecrets: permissionRows[0]?.allowed === true,
       };
     }),
   ]);
@@ -72,7 +70,7 @@ export default async function ExportsPage({
       <PageBody>
         <ExportRequestForm
           organizations={organizations}
-          canExportSecrets={permissions.has('secret:export')}
+          canExportSecrets={canExportSecrets}
           defaultOrganizationId={params.organizationId}
         />
 

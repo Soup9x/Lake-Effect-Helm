@@ -14,7 +14,7 @@
  */
 import { useRouter, useSearchParams, usePathname } from 'next/navigation';
 import { useEffect, useState } from 'react';
-import { Search } from 'lucide-react';
+import { Search, Tag, X } from 'lucide-react';
 import type { ReactNode } from 'react';
 
 export interface FilterToolbarProps {
@@ -67,6 +67,14 @@ export function FilterToolbar({
     return () => clearTimeout(timer);
   }, [draft, urlQuery, params, pathname, router]);
 
+  // Set by a tag in the Tags column. Global lists also offer it as a picker.
+  const tag = params?.get('tag') ?? '';
+  const clearTag = () => {
+    const next = new URLSearchParams(params?.toString() ?? '');
+    next.delete('tag');
+    router.replace(`${pathname}?${next.toString()}`, { scroll: false });
+  };
+
   const toggleArchived = () => {
     const next = new URLSearchParams(params?.toString() ?? '');
     if (archived) next.delete('archived');
@@ -92,6 +100,18 @@ export function FilterToolbar({
       </div>
 
       {filters}
+
+      {tag && (
+        <span className="inline-flex shrink-0 items-center gap-1 rounded-md border border-canvas-border bg-surface-raised py-0.5 pl-2 pr-0.5 text-sm text-ink">
+          <Tag className="size-3.5 text-ink-faint" aria-hidden />
+          Tagged <strong className="font-medium">{tag}</strong>
+          <button type="button" onClick={clearTag} title="Show every tag"
+            className="rounded p-0.5 text-ink-faint hover:bg-surface-sunken hover:text-ink">
+            <X className="size-3.5" aria-hidden />
+            <span className="sr-only">Clear tag filter</span>
+          </button>
+        </span>
+      )}
 
       {showArchivedToggle && (
         <label className="flex shrink-0 items-center gap-1.5 text-sm text-ink-muted">

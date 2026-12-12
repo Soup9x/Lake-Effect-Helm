@@ -18,6 +18,8 @@ import { randomUUID } from 'node:crypto';
 import type { NextRequest } from 'next/server';
 import { withTenant, type DbRole, type HelmTx } from '../db/client';
 import type { ResolvedSessionContext, SessionContextRequest } from '../db/context';
+import { runWithCredential } from '../db/credential';
+import { requestCredential } from '../auth/credential';
 import { SecretAccessDeniedError, StaleSecretVersionError } from '../secrets/errors';
 import { HelmCryptoError } from '../crypto/errors';
 import { ApiError, toErrorBody, type ErrorCode } from './errors';
@@ -72,7 +74,7 @@ export function tenantRoute<T>(
   handler: RouteHandler<T>,
   options: TenantRouteOptions = {},
 ): (request: NextRequest, args?: RouteArgs) => Promise<Response> {
-  return async (request: NextRequest, args?: RouteArgs) => {
+  return withRequestCredential(async (request: NextRequest, args?: RouteArgs) => {
     const requestId = request.headers.get('x-request-id') ?? randomUUID();
 
     try {
@@ -113,7 +115,7 @@ export function tenantRoute<T>(
     } catch (error) {
       return errorResponse(error, requestId);
     }
-  };
+  });
 }
 
 export interface ServiceRouteContext {
@@ -156,7 +158,7 @@ export function serviceRoute<T>(
   handler: (ctx: ServiceRouteContext) => Promise<T>,
   options: Omit<TenantRouteOptions, 'role'> = {},
 ): (request: NextRequest, args?: RouteArgs) => Promise<Response> {
-  return async (request: NextRequest, args?: RouteArgs) => {
+  return withRequestCredential(async (request: NextRequest, args?: RouteArgs) => {
     const requestId = request.headers.get('x-request-id') ?? randomUUID();
 
     try {
@@ -181,7 +183,7 @@ export function serviceRoute<T>(
     } catch (error) {
       return errorResponse(error, requestId);
     }
-  };
+  });
 }
 
 /** Everything withTenant() can record about who is asking and from where. */
@@ -208,7 +210,7 @@ export function actorFor(identity: RequestIdentity, requestId: string): SessionC
 export function publicRoute<T>(
   handler: (request: NextRequest, requestId: string) => Promise<T>,
 ): (request: NextRequest) => Promise<Response> {
-  return async (request: NextRequest) => {
+  return withRequestCredential(async (request: NextRequest) => {
     const requestId = request.headers.get('x-request-id') ?? randomUUID();
     try {
       // Login, password reset, step-up and pairing are public routes too, and
@@ -225,7 +227,24 @@ export function publicRoute<T>(
     } catch (error) {
       return errorResponse(error, requestId);
     }
-  };
+  });
+}
+
+/**
+ * Every context a route opens carries the credential its request signed in
+ * with (1590): the API token, or the session cookie. Read lazily, at the
+ * moment a context opens, so the development bypass's own sign-in, made while
+ * the identity is resolved, is there by then. A public route that opens no
+ * context never reads it.
+ */
+function withRequestCredential<A extends unknown[]>(
+  route: (request: NextRequest, ...rest: A) => Promise<Response>,
+): (request: NextRequest, ...rest: A) => Promise<Response> {
+  return (request, ...rest) =>
+    runWithCredential(
+      () => requestCredential(request.headers, (name) => request.cookies.get(name)?.value),
+      () => route(request, ...rest),
+    );
 }
 
 /**

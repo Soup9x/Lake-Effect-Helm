@@ -222,7 +222,7 @@ export default async function OrganizationPage({
   // Which image the avatar loads, and the same rule the clients list and the
   // recents strip use — see src/lib/ui/logo.ts for why there are two sources
   // and why an upload wins.
-  const logo = logoSrc(organization.id, organization.has_logo, organization.logo_url);
+  const logo = logoSrc(organization.id, organization.logo_version, organization.logo_url);
   const canWrite = !isClientRole(identity.roleKey);
 
   const folderRows: FolderRow[] = folders.map((f) => ({

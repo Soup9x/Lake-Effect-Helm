@@ -7,7 +7,7 @@ const patchSchema = z
     name: z.string().trim().min(1).max(200).optional(),
     primaryDomain: z.string().trim().max(253).nullable().optional(),
     /**
-     * Team default zone for showing dates (1580). The tenant_timezone_known
+     * Team default zone for showing dates (1600). The tenant_timezone_known
      * trigger checks it against pg_timezone_names, which is the authority.
      */
     timezone: z.string().trim().min(1).max(64).optional(),

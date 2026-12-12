@@ -1,7 +1,7 @@
 /**
  * The session context every tenant-scoped query runs under.
  *
- * This is the TypeScript mirror of the GUCs described in
+ * This is the TypeScript mirror of the sealed context described in
  * docs/architecture/01-security-model.md §3. The important property: the
  * application supplies only an *identity* and request metadata. Role, rank,
  * organisation scope and permissions are resolved by the database from the

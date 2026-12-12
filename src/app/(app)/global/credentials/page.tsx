@@ -35,7 +35,7 @@ export default async function GlobalCredentialsPage({
     const [rank] = await tx<{ rank: number }[]>`SELECT helm.current_role_rank() AS rank`;
     const [rows, options] = await Promise.all([
       listGlobalCredentials(tx, filters),
-      globalFilterOptions(tx, filters.client),
+      globalFilterOptions(tx, filters.client, ['credential']),
     ]);
     return {
       rows, options,
@@ -74,6 +74,7 @@ export default async function GlobalCredentialsPage({
           }
         : {}),
     },
+    tags: r.tags,
     cells: {
       kind: TYPE_LABEL.get(r.credential_type) ?? r.credential_type,
       location: r.site_name,
@@ -96,6 +97,7 @@ export default async function GlobalCredentialsPage({
         types={GLOBAL_CREDENTIAL_TYPES}
         typeLabel="Type"
         statuses={NODE_STATUSES}
+        tags={data.options.tags}
       />
       <CategoryGrid
         records={records}

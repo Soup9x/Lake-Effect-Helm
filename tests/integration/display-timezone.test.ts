@@ -1,5 +1,5 @@
 /**
- * The zone dates are shown in (1580): a team default on the tenant, a person's
+ * The zone dates are shown in (1600): a team default on the tenant, a person's
  * own choice on app_user winning over it, resolved with the membership lookup
  * every page already makes.
  */
