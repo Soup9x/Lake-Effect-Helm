@@ -23,12 +23,17 @@ describe('which responses are forced to no-store', () => {
     expect(covers(`/api/users/${ORG}/avatar`)).toBe(false);
   });
 
+  it('leaves the static files in public/ to Next', () => {
+    expect(covers('/pdfjs/build/pdf.worker.min.mjs')).toBe(false);
+    expect(covers('/helm-mark.svg')).toBe(false);
+  });
+
   it('still covers pages, every other API route and lookalike paths', () => {
     for (const path of [
       '/', '/organizations', `/organizations/${ORG}`, '/api/organizations',
       `/api/organizations/${ORG}`, `/api/organizations/${ORG}/logo/extra`,
       `/api/organizations/${ORG}/logos`, '/api/secrets/x/reveal',
-      `/api/documents/${ORG}/download`, '/embed/homarr/token',
+      `/api/documents/${ORG}/download`, '/embed/homarr/token', '/helm-mark.svgx', '/x/pdfjs/y',
     ]) {
       expect(covers(path), path).toBe(true);
     }

@@ -1,11 +1,14 @@
 import type { NextConfig } from 'next';
 
 /**
- * Every path except the logo and avatar images. Exported so a unit test can
+ * Every path except the logo and avatar images, and the static files in
+ * public/ (the self-hosted pdf.js viewer, about 5 MB, and the logo mark),
+ * which then get Next's own revalidating headers instead of being fetched
+ * again in full each time. Exported so a unit test can
  * pin which paths it covers (tests/unit/next-config-cache.test.ts).
  */
 export const NO_STORE_SOURCE =
-  '/:path((?!api/organizations/[^/]+/logo$|api/users/[^/]+/avatar$).*)';
+  '/:path((?!api/organizations/[^/]+/logo$|api/users/[^/]+/avatar$|pdfjs/|helm-mark\\.svg$).*)';
 
 const config: NextConfig = {
   // The whole product is authenticated, tenant-scoped data. Nothing here should
