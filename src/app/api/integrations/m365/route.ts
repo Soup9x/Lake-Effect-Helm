@@ -4,6 +4,7 @@ import { ApiError, zodIssues } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
 import { ENTRA_TENANT, GraphError, GraphSession, readOrganization } from '@/lib/m365/client';
 import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
+import { readWorkerLiveness } from '@/lib/integrations/worker-liveness';
 
 /**
  * Microsoft 365 connections, one per client (0990).
@@ -39,6 +40,8 @@ const schema = z.object({
 export const GET = tenantRoute(async ({ tx }) => ({
   connections: await listM365Connections(tx),
   runs: await listM365RecentRuns(tx),
+  // So the card can say why a Sync now is not starting (1600).
+  worker: await readWorkerLiveness(tx),
 }));
 
 export const PUT = tenantRoute(

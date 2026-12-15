@@ -45,6 +45,12 @@ export interface Job {
    * exactly one of them does the work.
    */
   readonly lockKey: number;
+  /**
+   * Longest a run may take before the runtime treats it as frozen. Defaults
+   * to the runtime's stuckAfterMs. Set it only for a job that can honestly
+   * run for longer.
+   */
+  readonly maxRunMs?: number;
   run(ctx: JobContext): Promise<JobResult>;
 }
 
@@ -176,6 +182,28 @@ export interface RuntimeOptions {
    * connection of its own; a failure here is logged and never stops a tick.
    */
   readonly heartbeat?: (snapshot: RuntimeSnapshot) => Promise<void>;
+  /**
+   * How long a run may take (or wait for its database connection) before it
+   * counts as frozen. Default one hour.
+   */
+  readonly stuckAfterMs?: number;
+  /**
+   * Called once when any run has gone past its limit. A frozen promise cannot
+   * be cancelled from inside the process, and it keeps its slot and its
+   * pooled connection for as long as the process lives: on 2026-12-12 seven
+   * jobs froze within four minutes and every sync waited behind them for
+   * three days. main.ts exits so Docker starts a fresh worker. Without it,
+   * the runtime only logs.
+   */
+  readonly onStuck?: (stuck: StuckJob[]) => void;
+}
+
+/** A run that has gone past its limit. */
+export interface StuckJob {
+  readonly name: string;
+  readonly since: string;
+  readonly minutes: number;
+  readonly phase: 'connecting' | 'running';
 }
 
 /** What the runtime is doing right now, for the heartbeat. */
@@ -210,6 +238,8 @@ interface JobState {
 
 /** A job running longer than this is worth a warning in the log. */
 const LONG_RUN_MS = 30 * 60 * 1000;
+/** A run going this long is frozen, unless the job says it may take longer. */
+export const DEFAULT_STUCK_AFTER_MS = 60 * 60 * 1000;
 /** A lock held elsewhere for longer than this is worth a warning. */
 const LOCKED_OUT_WARN_MS = 10 * 60 * 1000;
 /** A due job kept from starting this long, for want of a free slot, is worth a warning. */
@@ -222,6 +252,9 @@ export class WorkerRuntime {
   readonly #tickMs: number;
   readonly #maxConcurrent: number;
   readonly #heartbeat: RuntimeOptions['heartbeat'];
+  readonly #stuckAfterMs: number;
+  readonly #onStuck: RuntimeOptions['onStuck'];
+  #stuckReported = false;
   readonly #startedAt = new Date();
   #heartbeatBusy = false;
   #timer: NodeJS.Timeout | null = null;
@@ -248,6 +281,8 @@ export class WorkerRuntime {
     this.#tickMs = options.tickMs ?? 15_000;
     this.#maxConcurrent = Math.max(1, options.maxConcurrent ?? Math.floor(poolMax() / 2));
     this.#heartbeat = options.heartbeat;
+    this.#stuckAfterMs = Math.max(1, options.stuckAfterMs ?? DEFAULT_STUCK_AFTER_MS);
+    this.#onStuck = options.onStuck;
     for (const job of jobs) {
       this.#state.set(job.name, {
         lastRunAt: 0, running: false, consecutiveFailures: 0,
@@ -315,15 +350,27 @@ export class WorkerRuntime {
     this.#timer.unref?.();
   }
 
-  /** Stop scheduling and wait for in-flight jobs to finish. */
-  async stop(): Promise<void> {
+  /**
+   * Stop scheduling and wait for in-flight jobs to finish, for at most
+   * `waitMs` when given. A frozen job never finishes, so an unbounded wait
+   * left a restart hanging until Docker killed the process. Resolves to
+   * whether every job finished.
+   */
+  async stop(waitMs?: number): Promise<boolean> {
     this.#stopping = true;
     if (this.#timer) {
       clearInterval(this.#timer);
       this.#timer = null;
     }
-    await Promise.all([...this.#inFlight]);
-    this.#log.info('worker runtime stopped');
+    const all = Promise.all([...this.#inFlight]).then(() => true);
+    let timer: NodeJS.Timeout | undefined;
+    const finished = waitMs === undefined
+      ? await all
+      : await Promise.race([all, new Promise<false>((r) => { timer = setTimeout(() => r(false), waitMs); })]);
+    if (timer) clearTimeout(timer);
+    if (finished) this.#log.info('worker runtime stopped');
+    else this.#log.warn('worker runtime stopped with jobs still running', { jobs: [...this.#state].filter(([, s]) => s.running).map(([n]) => n) });
+    return finished;
   }
 
   #track(run: Promise<boolean>): Promise<boolean> {
@@ -397,9 +444,39 @@ export class WorkerRuntime {
     }
   }
 
+  /** Runs past their limit, longest first. */
+  stuckJobs(now = Date.now()): StuckJob[] {
+    const stuck: StuckJob[] = [];
+    for (const job of this.#jobs) {
+      const state = this.#state.get(job.name);
+      if (!state?.running || !state.startedAt) continue;
+      const limit = Math.max(job.maxRunMs ?? 0, this.#stuckAfterMs);
+      if (now - state.startedAt < limit) continue;
+      stuck.push({
+        name: job.name,
+        since: new Date(state.startedAt).toISOString(),
+        minutes: Math.round((now - state.startedAt) / 60_000),
+        phase: state.phase,
+      });
+    }
+    return stuck.sort((a, b) => b.minutes - a.minutes);
+  }
+
   /** Says, every so often, which jobs have been running far longer than any should. */
   #watch(): void {
     const now = Date.now();
+    if (this.#onStuck && !this.#stuckReported) {
+      const stuck = this.stuckJobs(now);
+      if (stuck.length > 0) {
+        this.#stuckReported = true;
+        this.#log.error('jobs frozen past their limit', {
+          jobs: stuck.map((j) => `${j.name} (${j.minutes} min, ${j.phase})`),
+          stuckAfterMinutes: Math.round(this.#stuckAfterMs / 60_000),
+        });
+        this.#onStuck(stuck);
+        return;
+      }
+    }
     for (const job of this.#jobs) {
       const state = this.#state.get(job.name);
       if (!state?.running || now - state.startedAt < LONG_RUN_MS) continue;

@@ -22,6 +22,7 @@ import { listWatchdogTokens, type WatchdogTokenRow } from '@/lib/watchdog/status
 import { listProxmoxConnections } from '@/lib/proxmox/queries';
 import { readNinjaSettings } from '@/lib/ninja/queries';
 import { listM365Connections, listM365RecentRuns } from '@/lib/m365/queries';
+import { readWorkerLiveness } from '@/lib/integrations/worker-liveness';
 import { readExternalCheckSetting } from '@/lib/external/settings';
 import { PlaceLookupSettingsCard } from '@/components/place-lookup-settings';
 import { DeviceCheckinSettingsCard } from '@/components/device-checkin-settings';
@@ -43,11 +44,11 @@ export default async function IntegrationSettingsPage() {
   const origin = await requestOrigin();
 
   const {
-    tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, canManageNetwork, canManageRmm, canManageM365,
+    tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, worker, proxmox, canManageNetwork, canManageRmm, canManageM365,
     canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks, watchdogTokens, placeLookup,
     checkinSetting,
   } = await withTenant(actorOf(identity), async (tx, session) => {
-    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone, m365Runs] = await Promise.all([
+    const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone, m365Runs, worker] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
       listUnifiMappings(tx),
       listOrganizationOptions(tx),
@@ -71,6 +72,7 @@ export default async function IntegrationSettingsPage() {
       readAction1Settings(tx),
       readSentinelOneSettings(tx),
       listM365RecentRuns(tx),
+      readWorkerLiveness(tx),
     ]);
     const placeLookup = await readPlaceLookupSettings(tx);
     const checkinSetting = await readCheckinSetting(tx);
@@ -80,7 +82,7 @@ export default async function IntegrationSettingsPage() {
     // Watchdog tokens likewise (1440).
     const watchdogTokens: WatchdogTokenRow[] = session.permissions.includes('tenant:write') ? await listWatchdogTokens(tx) : [];
     return {
-      tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, proxmox, homarrLinks,
+      tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, worker, proxmox, homarrLinks,
       watchdogTokens, placeLookup, checkinSetting,
       canManageNetwork: networkRows[0]?.permitted ?? false,
       canManageRmm: session.permissions.includes('integration:rmm:manage'),
@@ -131,7 +133,7 @@ export default async function IntegrationSettingsPage() {
 
         <DeviceCheckinSettingsCard initial={checkinSetting} canManage={tenant?.can_write_tenant ?? false} />
 
-        <M365SettingsCard initial={m365} initialRuns={m365Runs} organizations={organizations} canManage={canManageM365} />
+        <M365SettingsCard initial={m365} initialRuns={m365Runs} initialWorker={worker} organizations={organizations} canManage={canManageM365} />
 
         <ProxmoxSettingsCard
           initial={proxmox}

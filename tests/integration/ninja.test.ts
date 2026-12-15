@@ -24,6 +24,7 @@ import { GET as getNinja, PUT as putNinja } from '../../src/app/api/integrations
 import { PUT as putOrganizations } from '../../src/app/api/integrations/ninja/organizations/route';
 import { DELETE as deleteOrganization } from '../../src/app/api/organizations/[organizationId]/route';
 import { POST as syncNow } from '../../src/app/api/integrations/ninja/sync/route';
+import { GET as getRestart, POST as restartWorker } from '../../src/app/api/integrations/worker/restart/route';
 import { ninjaSyncJob } from '../../src/workers/ninja-sync';
 import { useNinjaTransport } from '../../src/lib/ninja/client';
 import type { NinjaSettings } from '../../src/lib/ninja/queries';
@@ -576,6 +577,55 @@ describe('the sync worker', () => {
 
     // Only the worker writes it.
     await expect(db('app')`SELECT helm.record_worker_heartbeat('x', now())`).rejects.toThrow(/permission denied/);
+  });
+
+  it('restarts a frozen worker when a person asks, and only the worker running then (1600)', async () => {
+    await su((sql) => sql`DELETE FROM helm_worker_heartbeat`);
+    await su((sql) => sql`DELETE FROM helm_worker_restart`);
+    const w = db('worker');
+    const claim = async (instance: string, startedAt: string) =>
+      (await w<{ restart: boolean }[]>`SELECT helm.claim_worker_restart(${instance}, ${startedAt}::timestamptz) AS restart`)[0]!.restart;
+    const startedAt = new Date(Date.now() - 3 * 86_400_000).toISOString();
+    await w`
+      SELECT helm.record_worker_heartbeat('test:1', ${startedAt}::timestamptz,
+        ${w.json({ 'notifications.fanout': { since: startedAt, phase: 'running' }, 'sentinelone.sync': { since: startedAt, phase: 'waiting' } })},
+        ${w.json({})})
+    `;
+    expect(await claim('test:1', startedAt)).toBe(false);
+
+    // A person without integration or admin rights may not.
+    asUser(IDS.tech1, 'tech1@northwind.test');
+    expect((await restartWorker(req('POST', '/api/integrations/worker/restart'))).status).toBe(403);
+
+    asAdmin();
+    const first = await json<{ requestedAt: string; restart: { reason: string; handledAt: string | null; jobs: { name: string }[] } }>(
+      await restartWorker(req('POST', '/api/integrations/worker/restart')),
+    );
+    expect(first.restart).toMatchObject({ reason: 'requested', handledAt: null });
+    // Running jobs are kept with the request; the one only waiting for a slot is not.
+    expect(first.restart.jobs.map((j) => j.name)).toEqual(['notifications.fanout']);
+    // A second press while the first waits is the same request.
+    const second = await json<{ requestedAt: string }>(await restartWorker(req('POST', '/api/integrations/worker/restart')));
+    expect(second.requestedAt).toBe(first.requestedAt);
+
+    // The worker that was running sees it once; its replacement does not.
+    expect(await claim('test:1', startedAt)).toBe(true);
+    expect(await claim('test:1', startedAt)).toBe(false);
+    asAdmin();
+    const after = await json<{ restart: { handledAt: string | null } }>(await getRestart(req('GET', '/api/integrations/worker/restart')));
+    expect(after.restart.handledAt).not.toBeNull();
+
+    // A request made before a worker started was answered by that start.
+    await restartWorker(req('POST', '/api/integrations/worker/restart'));
+    expect(await claim('test:2', new Date(Date.now() + 60_000).toISOString())).toBe(false);
+
+    // The worker's own restart is recorded for the cards; only the worker may write it or read requests.
+    await w`SELECT helm.record_worker_frozen('test:3', ${w.json([{ name: 'exports.render', minutes: 61 }])})`;
+    asAdmin();
+    const frozen = await json<{ restart: { reason: string; jobs: { name: string }[] } }>(await getRestart(req('GET', '/api/integrations/worker/restart')));
+    expect(frozen.restart).toMatchObject({ reason: 'frozen', jobs: [{ name: 'exports.render' }] });
+    await expect(db('app')`SELECT helm.claim_worker_restart('x', now())`).rejects.toThrow(/permission denied/);
+    await expect(db('app')`SELECT helm.record_worker_frozen('x', '[]'::jsonb)`).rejects.toThrow(/permission denied/);
   });
 
   it('is not blocked forever by a run the worker never finished', async () => {

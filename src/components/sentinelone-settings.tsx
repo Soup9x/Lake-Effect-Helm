@@ -463,7 +463,7 @@ export function SentinelOneSettingsCard({
         {connection && (
           <>
             <SyncActivity runs={settings.runs} />
-            <SyncWaitingNotice worker={settings.worker} jobName="sentinelone.sync" runs={settings.runs} label="SentinelOne" />
+            <SyncWaitingNotice worker={settings.worker} jobName="sentinelone.sync" runs={settings.runs} label="SentinelOne" canRestart={canManage} onRestarted={() => void refreshRuns()} />
           </>
         )}
 

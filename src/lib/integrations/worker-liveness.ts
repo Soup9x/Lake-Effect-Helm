@@ -39,6 +39,29 @@ export async function readWorkerLiveness(tx: Tx): Promise<WorkerLiveness | null>
   };
 }
 
+/** The latest worker restart, asked for or automatic (1600). */
+export interface WorkerRestart {
+  readonly reason: 'requested' | 'frozen';
+  readonly requestedAt: string;
+  /** The jobs that were frozen (or running, for a request) at the time. */
+  readonly jobs: { name: string; since?: string; minutes?: number; phase?: string }[];
+  /** When a worker acted on it; null while a request is still waiting. */
+  readonly handledAt: string | null;
+}
+
+export async function readWorkerRestart(tx: Tx): Promise<WorkerRestart | null> {
+  const [row] = await tx<{ reason: string; requested_at: Date; jobs: unknown; handled_at: Date | null }[]>`
+    SELECT reason, requested_at, jobs, handled_at FROM helm.worker_last_restart()
+  `;
+  if (!row) return null;
+  return {
+    reason: row.reason === 'frozen' ? 'frozen' : 'requested',
+    requestedAt: row.requested_at.toISOString(),
+    jobs: Array.isArray(row.jobs) ? (row.jobs as WorkerRestart['jobs']) : [],
+    handledAt: row.handled_at?.toISOString() ?? null,
+  };
+}
+
 /** The worker ticks every 15 seconds; two minutes of silence is not a hiccup. */
 export const WORKER_STALE_MS = 2 * 60 * 1000;
 /** A Sync now not picked up within this long is worth explaining. */
@@ -55,6 +78,8 @@ export interface BusyJob {
   readonly name: string;
   readonly since: string;
   readonly minutes: number;
+  /** 'connecting': started, but still waiting for a database connection. */
+  readonly phase: 'connecting' | 'running';
 }
 
 export type WaitingReason =
@@ -93,7 +118,10 @@ export function waitingReason(
 
   const others: BusyJob[] = Object.entries(worker.running)
     .filter(([name, j]) => name !== jobName && j.phase !== 'waiting')
-    .map(([name, j]) => ({ name, since: j.since, minutes: minutesBetween(j.since, worker.now) }))
+    .map(([name, j]) => ({
+      name, since: j.since, minutes: minutesBetween(j.since, worker.now),
+      phase: j.phase === 'connecting' ? 'connecting' as const : 'running' as const,
+    }))
     .sort((a, b) => b.minutes - a.minutes);
 
   const job = worker.running[jobName];

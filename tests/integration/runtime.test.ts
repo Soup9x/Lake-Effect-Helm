@@ -159,3 +159,39 @@ describe('fairness', () => {
     expect(started.indexOf('last')).toBeLessThan(started.lastIndexOf('quick'));
   });
 });
+
+describe('frozen jobs', () => {
+  // 2026-12-12: seven jobs froze within four minutes and held every slot for
+  // three days. The runtime now says so once a run passes its limit, and
+  // main.ts exits so Docker starts a fresh worker.
+  it('reports a run past its limit once, and a stop() that cannot finish it gives up', async () => {
+    const reports: import('../../src/workers/runtime').StuckJob[][] = [];
+    const frozen = job('frozen', () => new Promise(() => {}));
+    const fine = job('fine', async () => ({ idle: true }), 10);
+    const patient = { ...job('patient', () => new Promise(() => {})), maxRunMs: 60_000 };
+
+    const runtime = new WorkerRuntime([frozen, fine, patient], {
+      logger: quiet, tickMs: 30, stuckAfterMs: 120,
+      onStuck: (stuck) => { reports.push(stuck); },
+    });
+    runtime.start();
+    await sleep(400);
+    expect(reports).toHaveLength(1);
+    expect(reports[0]!.map((j) => j.name)).toEqual(['frozen']);
+    expect(reports[0]![0]).toMatchObject({ phase: 'running' });
+    expect(runtime.stuckJobs().map((j) => j.name)).toEqual(['frozen']);
+
+    const started = Date.now();
+    expect(await runtime.stop(100)).toBe(false);
+    expect(Date.now() - started).toBeLessThan(1_000);
+  });
+
+  it('stop() with a wait resolves true when every job finishes in time', async () => {
+    const runtime = new WorkerRuntime([job('quick', async () => { await sleep(20); return { idle: false }; })], {
+      logger: quiet, tickMs: 30,
+    });
+    runtime.start();
+    await sleep(5);
+    expect(await runtime.stop(1_000)).toBe(true);
+  });
+});

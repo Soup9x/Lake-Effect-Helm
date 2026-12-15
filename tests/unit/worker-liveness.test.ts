@@ -52,8 +52,8 @@ describe('why a sync is not starting', () => {
     expect(waitingReason(w, 'sentinelone.sync', queued(10))).toEqual({
       kind: 'waiting', since: ago(12), minutes: 12,
       others: [
-        { name: 'notifications.deliver', since: ago(700), minutes: 700 },
-        { name: 'external.checks', since: ago(3), minutes: 3 },
+        { name: 'notifications.deliver', since: ago(700), minutes: 700, phase: 'connecting' },
+        { name: 'external.checks', since: ago(3), minutes: 3, phase: 'running' },
       ],
     });
   });

@@ -18,7 +18,8 @@ import { hostname } from 'node:os';
 import { closeAllPools, dedicatedClient, servePoolAs } from '../lib/db/client';
 import { describeKeyCustody } from '../lib/services';
 import { allJobs } from './jobs';
-import { WorkerRuntime, createLogger, type LogLevel, type RuntimeSnapshot } from './runtime';
+import { WorkerRuntime, createLogger, describeError, type LogLevel, type RuntimeSnapshot, type StuckJob } from './runtime';
+import { envInt } from '../lib/env';
 
 async function main(): Promise<void> {
   const once = process.argv.includes('--once');
@@ -57,25 +58,61 @@ async function main(): Promise<void> {
   // integration cards show it rather than a "Queued" that never moves.
   const heartbeatDb = dedicatedClient('worker');
   const instance = `${hostname()}:${process.pid}`;
+
+  // Exits so Docker (restart: unless-stopped) starts a fresh worker. A frozen
+  // job cannot be cancelled from in here: its promise, its slot and its pooled
+  // connection stay taken for as long as this process lives (1600).
+  let exiting = false;
+  const restart = (why: string, fields: Record<string, unknown> = {}): void => {
+    if (exiting) return;
+    exiting = true;
+    log.warn('restarting the worker', { why, ...fields });
+    const hardStop = setTimeout(() => process.exit(1), 15_000);
+    hardStop.unref?.();
+    void runtime
+      .stop(5_000)
+      .then(() => Promise.race([closeAllPools(), new Promise((r) => setTimeout(r, 5_000))]))
+      .catch((error: unknown) => log.error('restart cleanup failed', describeError(error)))
+      .finally(() => process.exit(1));
+  };
+
   const heartbeat = async (s: RuntimeSnapshot): Promise<void> => {
     await heartbeatDb`
       SELECT helm.record_worker_heartbeat(${instance}, ${s.startedAt}, ${heartbeatDb.json(s.running)},
                                           ${heartbeatDb.json(s.lockedOut)})
     `;
+    const [row] = await heartbeatDb<{ restart: boolean }[]>`
+      SELECT helm.claim_worker_restart(${instance}, ${s.startedAt}) AS restart
+    `;
+    if (row?.restart) restart('a person pressed Restart the worker in Helm');
   };
-  const runtime = new WorkerRuntime(allJobs(), { logger: log, heartbeat });
+
+  const onStuck = (stuck: StuckJob[]): void => {
+    const jobs = stuck.map((j) => ({ name: j.name, since: j.since, minutes: j.minutes, phase: j.phase }));
+    void heartbeatDb`SELECT helm.record_worker_frozen(${instance}, ${heartbeatDb.json(jobs)})`
+      .catch((error: unknown) => log.warn('frozen jobs not recorded', describeError(error)))
+      .finally(() => restart('jobs frozen past their limit', { jobs: jobs.map((j) => `${j.name} (${j.minutes} min)`) }));
+  };
+
+  const runtime = new WorkerRuntime(allJobs(), {
+    logger: log,
+    heartbeat,
+    onStuck,
+    stuckAfterMs: envInt('HELM_WORKER_STUCK_MINUTES', process.env.HELM_WORKER_STUCK_MINUTES, 60, { min: 10, max: 1440 }) * 60_000,
+  });
   runtime.start();
 
   // Graceful shutdown: stop scheduling, let in-flight jobs finish, then release
   // the pools — which is what releases the advisory locks. Exiting without this
-  // leaves a lock held until the server notices the dead connection.
+  // leaves a lock held until the server notices the dead connection. A frozen
+  // job never finishes, so the wait is capped below Docker's 10 s stop timeout.
   let shuttingDown = false;
   const shutdown = (signal: string): void => {
     if (shuttingDown) return;
     shuttingDown = true;
     log.info('shutting down', { signal });
     void runtime
-      .stop()
+      .stop(4_000)
       .then(() => closeAllPools())
       .then(() => process.exit(0))
       .catch((error: unknown) => {
