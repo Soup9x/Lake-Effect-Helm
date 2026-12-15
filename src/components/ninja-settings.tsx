@@ -454,7 +454,7 @@ export function NinjaSettingsCard({
         {connection && (
           <>
             <SyncActivity runs={settings.runs} />
-            <SyncWaitingNotice worker={settings.worker} jobName="ninja.sync" runs={settings.runs} label="NinjaOne" />
+            <SyncWaitingNotice worker={settings.worker} jobName="ninja.sync" runs={settings.runs} label="NinjaOne" canRestart={canManage} onRestarted={() => void refreshRuns()} />
           </>
         )}
 

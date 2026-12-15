@@ -18,6 +18,8 @@ import { apiFetch, type Feedback } from '@/lib/ui/api';
 import { GRAPH_PERMISSIONS, GROUP_PERMISSION } from '@/lib/m365/client';
 import type { M365Connection } from '@/lib/m365/queries';
 import { RecentRunsTable, type SyncRunRow } from './sync-runs-table';
+import { SyncWaitingNotice } from './sync-waiting-notice';
+import type { WorkerLiveness } from '@/lib/integrations/worker-liveness';
 import { SyncActivity, isOpenRun, useLiveSync } from './sync-activity';
 
 interface OrganizationOption {
@@ -82,16 +84,19 @@ const draftOf = (c: M365Connection): Draft => ({
 });
 
 export function M365SettingsCard({
-  initial, initialRuns, organizations, canManage,
+  initial, initialRuns, initialWorker, organizations, canManage,
 }: {
   initial: M365Connection[];
   initialRuns: SyncRunRow[];
+  /** Helm's background worker, so the card can say why a sync is not starting. */
+  initialWorker: WorkerLiveness | null;
   organizations: OrganizationOption[];
   canManage: boolean;
 }) {
   const router = useRouter();
   const [connections, setConnections] = useState(initial);
   const [runs, setRuns] = useState(initialRuns);
+  const [worker, setWorker] = useState(initialWorker);
   const [refreshing, setRefreshing] = useState(false);
   const [editing, setEditing] = useState<M365Connection | null>(null);
   const [open, setOpen] = useState(false);
@@ -164,10 +169,11 @@ export function M365SettingsCard({
 
   /** Re-reads the connections and their runs, so a queued or finished run shows without reloading the page. */
   const reload = useCallback(async () => {
-    const result = await apiFetch<{ connections: M365Connection[]; runs: SyncRunRow[] }>('/api/integrations/m365');
+    const result = await apiFetch<{ connections: M365Connection[]; runs: SyncRunRow[]; worker: WorkerLiveness | null }>('/api/integrations/m365');
     if (result.ok) {
       setConnections(result.value.connections);
       setRuns(result.value.runs);
+      setWorker(result.value.worker);
     }
   }, []);
 
@@ -331,6 +337,10 @@ export function M365SettingsCard({
           runs.length > 0 ? (
             <div className="space-y-2">
               <SyncActivity runs={runs} label={runs.find((r) => isOpenRun(r.status))?.clientName} />
+              <SyncWaitingNotice
+                worker={worker} jobName="m365.sync" runs={runs} label="Microsoft 365"
+                canRestart={canManage} onRestarted={() => void reload()}
+              />
               <RecentRunsTable runs={runs} showClient />
               <div className="flex justify-end">
                 <Button variant="ghost" size="sm" onClick={refresh} disabled={refreshing}>

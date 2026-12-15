@@ -439,7 +439,7 @@ export function Action1SettingsCard({
         {connection && (
           <>
             <SyncActivity runs={settings.runs} />
-            <SyncWaitingNotice worker={settings.worker} jobName="action1.sync" runs={settings.runs} label="Action1" />
+            <SyncWaitingNotice worker={settings.worker} jobName="action1.sync" runs={settings.runs} label="Action1" canRestart={canManage} onRestarted={() => void refreshRuns()} />
           </>
         )}
 

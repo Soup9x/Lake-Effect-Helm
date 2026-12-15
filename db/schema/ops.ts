@@ -93,6 +93,17 @@ export const helmWorkerHeartbeat = pgTable('helm_worker_heartbeat', {
   lockedOut: jsonb('locked_out').notNull().default({}),
 });
 
+// 1600: worker restarts, asked for from a card or made by a worker that found a frozen job.
+export const helmWorkerRestart = pgTable('helm_worker_restart', {
+  id: bigint('id', { mode: 'number' }).primaryKey().generatedByDefaultAsIdentity(),
+  reason: text('reason').notNull(),
+  requestedAt: tstz('requested_at').notNull().defaultNow(),
+  requestedBy: uuid('requested_by'),
+  jobs: jsonb('jobs').notNull().default([]),
+  handledAt: tstz('handled_at'),
+  handledBy: text('handled_by'),
+});
+
 // 1430: the GitHub repository updates come from, set on the Updates page.
 export const helmUpdateSource = pgTable('helm_update_source', {
   id: smallint('id').primaryKey().default(1),
