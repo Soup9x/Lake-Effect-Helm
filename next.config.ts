@@ -1,5 +1,12 @@
 import type { NextConfig } from 'next';
 
+/**
+ * Every path except the logo and avatar images. Exported so a unit test can
+ * pin which paths it covers (tests/unit/next-config-cache.test.ts).
+ */
+export const NO_STORE_SOURCE =
+  '/:path((?!api/organizations/[^/]+/logo$|api/users/[^/]+/avatar$).*)';
+
 const config: NextConfig = {
   // The whole product is authenticated, tenant-scoped data. Nothing here should
   // ever be prerendered at build time or cached at the edge.
@@ -34,12 +41,24 @@ const config: NextConfig = {
         headers: [{ key: 'X-Frame-Options', value: 'DENY' }],
       },
       {
+        // Revealed secrets must not reach a browser or proxy cache.
+        //
+        // EXCEPT THE TWO IMAGE ROUTES, which set their own Cache-Control. A
+        // header set here REPLACES the one a route handler returns, so with
+        // this rule on every path a client logo was no-store: re-downloaded in
+        // full (up to 512 KB) on every page, for every row of the clients
+        // list, and drawn top-down as it arrived. The logo route answers
+        // private + ETag (immutable when the URL names the logo's version,
+        // see src/lib/ui/logo.ts); the avatar route private + must-revalidate.
+        // Both are RLS-scoped bytes behind a session, never a secret.
+        source: NO_STORE_SOURCE,
+        headers: [{ key: 'Cache-Control', value: 'no-store, max-age=0' }],
+      },
+      {
         source: '/:path*',
         headers: [
           { key: 'X-Content-Type-Options', value: 'nosniff' },
           { key: 'Referrer-Policy', value: 'no-referrer' },
-          // Revealed secrets must not reach a browser or proxy cache.
-          { key: 'Cache-Control', value: 'no-store, max-age=0' },
           {
             key: 'Strict-Transport-Security',
             value: 'max-age=63072000; includeSubDomains; preload',
