@@ -15,6 +15,7 @@
  * request for one the user does not belong to is refused here and refused again
  * by the database.
  */
+import { cache } from 'react';
 import { cookies } from 'next/headers';
 import { withoutTenantContext } from '../db/client';
 import { installSessionResolver } from './bootstrap';
@@ -92,8 +93,17 @@ interface MembershipRow {
  * Making this the choke point removes the race and the chance of a new page
  * forgetting: installSessionResolver() is idempotent and memoised on its
  * promise, so a hundred concurrent callers share one dynamic import.
+ *
+ * ONCE PER RENDER. The app layout, the client layout and the page each ask, and
+ * each answer cost a session read, a policy check and a membership read. React's
+ * cache() shares one answer within a single server render and never between
+ * requests; in a route handler it does nothing, so those still ask every time.
+ * It is guarded because some React builds have no `cache` (see display-zone.ts).
  */
-export async function getServerIdentity(): Promise<ServerIdentity> {
+export const getServerIdentity: () => Promise<ServerIdentity> =
+  typeof cache === 'function' ? cache(resolveServerIdentity) : resolveServerIdentity;
+
+async function resolveServerIdentity(): Promise<ServerIdentity> {
   await installSessionResolver();
 
   const user = await getSessionUser();

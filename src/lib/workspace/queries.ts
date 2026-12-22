@@ -138,6 +138,14 @@ export async function setFavorite(
  * Not hypothetical: a client whose organisation row is deleted between the
  * page's read and this write violates user_recent_view's foreign key, which is
  * enough.
+ *
+ * THE PAGE DOES NOT WAIT FOR THE DISK. This row is the only durable write in
+ * those read-only transactions, and it made every client and asset page wait at
+ * COMMIT for Postgres to flush it, which on a busy or slow disk is most of the
+ * page's time. synchronous_commit off, for this transaction only, lets the
+ * commit return first; a server crash could lose the last fraction of a second
+ * of somebody's history and nothing else. So do not call this in a transaction
+ * that also writes something that has to survive.
  */
 export async function recordView(
   tx: HelmTx,
@@ -150,6 +158,7 @@ export async function recordView(
       } else {
         await sp`SELECT helm.record_view(NULL, ${target.nodeId}::uuid)`;
       }
+      await sp`SET LOCAL synchronous_commit = off`;
     });
   } catch {
     // Deliberately silent, and now safely so: the savepoint has been rolled

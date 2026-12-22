@@ -28,6 +28,7 @@ import { TenantSwitcher } from '../tenant-switcher';
 import type { ServerIdentity } from '@/lib/auth/server-identity';
 import { isClientRole } from '@/lib/ui/roles';
 import { IdleWatcher } from '../idle-watcher';
+import { NavigationProgress } from './navigation-progress';
 import { UpdateBanner } from './update-banner';
 
 export function AppChrome({
@@ -58,6 +59,7 @@ export function AppChrome({
 
   return (
     <ShellProvider>
+      <NavigationProgress />
       <div className="flex min-h-screen flex-col bg-canvas">
         <TopNav
           isClient={isClient}
