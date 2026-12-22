@@ -491,6 +491,21 @@ describe('recently viewed', () => {
     expect(recent.map((r) => r.id)).not.toContain(vanished);
   });
 
+  it('does not make the page wait for the disk, and only this once', async () => {
+    const setting = async (tx: Parameters<typeof recordView>[0]) =>
+      (await tx<{ s: string }[]>`SELECT current_setting('synchronous_commit') AS s`)[0]!.s;
+
+    const [before, after] = await asActor(IDS.tech1, async (tx) => {
+      const first = await setting(tx);
+      await recordView(tx, { organizationId: IDS.orgAcme });
+      return [first, await setting(tx)];
+    });
+    expect(before).toBe('on');
+    expect(after).toBe('off');
+    // It ends with the transaction: the pooled connection goes back as it was.
+    expect(await asActor(IDS.tech1, setting)).toBe('on');
+  });
+
   it('orders correctly even within one transaction', async () => {
     // now() is the transaction's start time, so a pair recorded in one
     // transaction would tie and order arbitrarily. record_view() stamps

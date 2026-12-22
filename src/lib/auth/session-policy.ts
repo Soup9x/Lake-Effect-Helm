@@ -49,7 +49,13 @@ export async function enforceSessionPolicy(sessionToken: string): Promise<Sessio
     return expired ? 'expired' : 'idle';
   }
   if (row.stale) {
-    await sql`UPDATE auth_session SET last_seen_at = now() WHERE session_token = ${stored}`;
+    // Without waiting for the disk: this is in the path of the first click
+    // after any pause, and losing it in a server crash only means the idle
+    // clock reads a moment earlier than it should.
+    await sql.begin(async (tx) => {
+      await tx`SET LOCAL synchronous_commit = off`;
+      await tx`UPDATE auth_session SET last_seen_at = now() WHERE session_token = ${stored}`;
+    });
   }
   return 'live';
 }
