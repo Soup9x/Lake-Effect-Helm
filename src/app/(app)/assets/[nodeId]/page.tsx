@@ -52,8 +52,10 @@ import { sentinelOneAgentUrl } from '@/lib/sentinelone/links';
 import { ProxmoxProfileCard } from '@/components/proxmox-profile-card';
 import type { ProxmoxProfile } from '@/lib/proxmox/machines';
 import { proxmoxResourceUrl } from '@/lib/proxmox/links';
+import { NetBoxAddressCard } from '@/components/netbox-address-card';
 import { NetBoxProfileCard } from '@/components/netbox-profile-card';
 import type { NetBoxProfile } from '@/lib/netbox/networks';
+import { readNetBoxAddresses } from '@/lib/netbox/queries';
 import { netBoxObjectUrl } from '@/lib/netbox/links';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
 import { DeviceChecksCard } from '@/components/device-checks-card';
@@ -395,15 +397,18 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       ORDER BY ei.last_synced_at DESC LIMIT 1
     `;
 
-    // What NetBox says about a network (1630).
-    const [netBoxProfile] = node.node_type !== 'network' ? [] : await tx<{ profile: NetBoxProfile; last_synced_at: Date; base_url: string }[]>`
-      SELECT ei.profile, ei.last_synced_at, c.base_url
+    // What NetBox says about a network (1630), a circuit or a vendor (1640).
+    const [netBoxProfile] = !['network', 'isp_circuit', 'vendor'].includes(node.node_type) ? [] : await tx<{ id: string; profile: NetBoxProfile; last_synced_at: Date; base_url: string }[]>`
+      SELECT ei.id, ei.profile, ei.last_synced_at, c.base_url
       FROM external_identity ei
       JOIN integration_connection c ON c.id = ei.connection_id
-      WHERE ei.node_id = ${node.id}::uuid AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')
+      WHERE ei.node_id = ${node.id}::uuid AND ei.external_type IN ('netbox_prefix', 'netbox_vlan', 'netbox_circuit', 'netbox_provider')
         AND ei.profile IS NOT NULL
       ORDER BY ei.profile ? 'missingSince', ei.last_synced_at DESC LIMIT 1
     `;
+
+    const netBoxAddresses = netBoxProfile?.profile.kind === 'prefix'
+      ? await readNetBoxAddresses(tx, netBoxProfile.id, netBoxProfile.profile.prefix ?? '') : null;
 
     // Check-ins, likely duplicates and location hints (1500).
     const checks = node.node_type === 'device' ? await readDeviceChecks(tx, node.id) : null;
@@ -413,7 +418,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       checks, tenantWide: wide?.wide ?? false,
       synced, ninjaProfile: ninjaProfile ?? null, action1Profile: action1Profile ?? null,
       sentinelOneProfile: sentinelOneProfile ?? null, proxmoxProfile: proxmoxProfile ?? null,
-      netBoxProfile: netBoxProfile ?? null,
+      netBoxProfile: netBoxProfile ?? null, netBoxAddresses,
       node, detail: detailRows.shown, detailRaw: detailRows.raw, edges, secrets, sites, record, template, schedules, runs, diagrams,
       attachments, documents, device,
       canDeleteAttachments: session.permissions.includes('asset:delete'),
@@ -432,7 +437,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
 
   if (!data) notFound();
   const {
-    checks, tenantWide, synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile, netBoxProfile,
+    checks, tenantWide, synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile, netBoxProfile, netBoxAddresses,
     node, detail, detailRaw, edges, secrets, sites, record, template, schedules, runs, diagrams, totp, canReveal, canManageSeed, canChangePassword,
     canAuthorProcedures, canRunChecklists, assignable, checkSetting, checkRow,
     attachments, documents, canDeleteAttachments, device, history,
@@ -528,6 +533,15 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
    *   Everything else keeps Details and Dependencies side by side.
    */
   const isCredential = node.node_type === 'credential';
+  const netBoxCard = netBoxProfile && (
+    <NetBoxProfileCard
+      profile={netBoxProfile.profile}
+      syncedAt={netBoxProfile.last_synced_at.toISOString()}
+      netBoxUrl={netBoxObjectUrl(netBoxProfile.base_url, netBoxProfile.profile.kind, netBoxProfile.profile.id)}
+      cidr={(detail.cidr as string | null | undefined) ?? null}
+      vendorId={(detailRaw.vendor_id as string | null | undefined) ?? null}
+    />
+  );
   const wideDetails = node.node_type === 'network' || node.node_type === 'device';
 
   // Which integrations keep this entry current: a row in Details, beside the
@@ -998,14 +1012,8 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
                   : proxmoxResourceUrl(proxmoxProfile.base_url, proxmoxProfile.profile.kind, proxmoxProfile.profile.vmid)}
               />
             )}
-            {netBoxProfile && (
-              <NetBoxProfileCard
-                profile={netBoxProfile.profile}
-                syncedAt={netBoxProfile.last_synced_at.toISOString()}
-                netBoxUrl={netBoxObjectUrl(netBoxProfile.base_url, netBoxProfile.profile.kind, netBoxProfile.profile.id)}
-                cidr={(detail.cidr as string | null | undefined) ?? null}
-              />
-            )}
+            {netBoxCard}
+            {netBoxAddresses && <NetBoxAddressCard {...netBoxAddresses} />}
             {checkNote}
             {dependenciesCard}
             {(diagrams.length > 0 || node.node_type === 'network') && (
@@ -1038,11 +1046,14 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
             )}
           </>
         ) : (
-          <div className="grid gap-4 lg:grid-cols-2">
-            {detailsCard}
-            {checkNote}
-            {dependenciesCard}
-          </div>
+          <>
+            <div className="grid gap-4 lg:grid-cols-2">
+              {detailsCard}
+              {checkNote}
+              {dependenciesCard}
+            </div>
+            {netBoxCard}
+          </>
         )}
 
         {/*

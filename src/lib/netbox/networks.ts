@@ -13,9 +13,9 @@ import type {
 export interface TenantRecord { id: string; name: string | null; group: string | null; prefixCount: number | null }
 export interface SiteRecord { id: string; name: string | null; tenantId: string | null; address: string | null }
 
-/** Shown read-only on the network, and rewritten every run. */
+/** Shown read-only on the record, and rewritten every run. */
 export interface NetBoxProfile {
-  kind: 'prefix' | 'vlan';
+  kind: 'prefix' | 'vlan' | 'circuit' | 'provider';
   id: string;
   prefix?: string;
   status?: string;
@@ -24,6 +24,15 @@ export interface NetBoxProfile {
   vlan?: string;
   site?: string;
   description?: string;
+  provider?: string;
+  circuitId?: string;
+  circuitType?: string;
+  account?: string;
+  committed?: string;
+  crossConnect?: string;
+  /** Dates, as NetBox gives them: YYYY-MM-DD. */
+  installed?: string;
+  terminates?: string;
   /** Set by helm.mark_netbox_missing() when NetBox no longer has it. */
   missingSince?: string;
 }
@@ -35,6 +44,8 @@ export interface MappedNetwork {
   nbTenantId: string;
   nbSiteId: string | null;
   name: string;
+  /** A prefix's VRF, which decides what addresses are in it. */
+  vrfId: number | null;
   values: { cidr?: string; vlan_id?: number; kind: 'subnet' | 'vlan'; purpose?: string };
   profile: NetBoxProfile;
 }
@@ -51,9 +62,9 @@ export interface NetworkPlan {
   notMapped: number;
 }
 
-const EXAMPLES = 10;
-const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
-const nameOf = (r: { name?: string; display?: string } | null | undefined) => text(r?.name) ?? text(r?.display);
+export const EXAMPLES = 10;
+export const text = (v: unknown): string | undefined => (typeof v === 'string' && v.trim() !== '' ? v.trim() : undefined);
+export const nameOf = (r: { name?: string; display?: string } | null | undefined) => text(r?.name) ?? text(r?.display);
 
 export function tenantRecord(t: NetBoxTenant): TenantRecord {
   return {
@@ -74,6 +85,25 @@ export function siteRecord(s: NetBoxSite): SiteRecord {
   };
 }
 
+/** Which site a scope is in, and whose a thing is: its own tenant's, else its site's. */
+export function placer(read: { sites: readonly NetBoxSite[]; locations: readonly NetBoxLocation[] }) {
+  const sites = new Map(read.sites.map((s) => [s.id, s]));
+  const locations = new Map(read.locations.map((l) => [l.id, l.site?.id]));
+  return {
+    sites,
+    siteOfScope(type: string | null | undefined, id: number | null | undefined): number | undefined {
+      if (typeof id !== 'number') return undefined;
+      if (type === 'dcim.site') return id;
+      if (type === 'dcim.location') return locations.get(id);
+      return undefined;
+    },
+    tenantOf(own: { id: number } | null | undefined, site: number | undefined): string | null {
+      const id = own?.id ?? (site === undefined ? undefined : sites.get(site)?.tenant?.id);
+      return id === undefined ? null : String(id);
+    },
+  };
+}
+
 export function planNetworks(
   read: {
     sites: readonly NetBoxSite[];
@@ -85,24 +115,13 @@ export function planNetworks(
   /** The NetBox tenants that import, and the client of each. */
   clients: ReadonlyMap<string, string>,
 ): NetworkPlan {
-  const sites = new Map(read.sites.map((s) => [s.id, s]));
-  const locations = new Map(read.locations.map((l) => [l.id, l.site?.id]));
+  const { sites, siteOfScope, tenantOf } = placer(read);
   const groups = new Map(read.vlanGroups.map((g) => [g.id, g]));
 
-  const siteOfScope = (type: string | null | undefined, id: number | null | undefined): number | undefined => {
-    if (typeof id !== 'number') return undefined;
-    if (type === 'dcim.site') return id;
-    if (type === 'dcim.location') return locations.get(id);
-    return undefined;
-  };
   const siteOfVlan = (v: NetBoxVlan): number | undefined => {
     if (v.site) return v.site.id;
     const group = v.group ? groups.get(v.group.id) : undefined;
     return group ? siteOfScope(group.scope_type, group.scope_id) : undefined;
-  };
-  const tenantOf = (own: { id: number } | null | undefined, site: number | undefined): string | null => {
-    const id = own?.id ?? (site === undefined ? undefined : sites.get(site)?.tenant?.id);
-    return id === undefined ? null : String(id);
   };
 
   const plan: NetworkPlan = { networks: [], unassigned: { count: 0, examples: [] }, containers: 0, notMapped: 0 };
@@ -151,6 +170,7 @@ export function planNetworks(
       kind: 'prefix',
       externalId: String(p.id),
       vlanExternalId: p.vlan ? String(p.vlan.id) : null,
+      vrfId: p.vrf?.id ?? null,
       nbTenantId: tenant,
       nbSiteId: site === undefined ? null : String(site),
       name: vlanName
@@ -196,6 +216,7 @@ export function planNetworks(
       kind: 'vlan',
       externalId: String(v.id),
       vlanExternalId: null,
+      vrfId: null,
       nbTenantId: tenant,
       nbSiteId: site === undefined ? null : String(site),
       name: text(v.name) ?? `VLAN ${v.vid}`,

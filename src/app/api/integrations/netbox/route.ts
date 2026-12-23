@@ -3,7 +3,7 @@ import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { getSecretService } from '@/lib/services';
 import { FINGERPRINT, normaliseFingerprint } from '@/lib/net/pinned-https';
-import { BASE_URL, NetBoxError, checkReadable, cleanToken, listSites, listTenants, readVersion } from '@/lib/netbox/client';
+import { BASE_URL, NetBoxError, checkReadable, cleanToken, listSites, listTenants, readVersion, unreadable } from '@/lib/netbox/client';
 import { siteRecord, tenantRecord } from '@/lib/netbox/networks';
 import { readNetBoxSettings } from '@/lib/netbox/queries';
 
@@ -14,10 +14,11 @@ import { readNetBoxSettings } from '@/lib/netbox/queries';
  * helm.set_netbox_connection().
  *
  * A NEW TOKEN IS TRIED FIRST, through the certificate pin if one is given: the
- * version, then everything a sync reads, so a missing permission is reported
+ * version, then what every sync reads, so a missing permission is reported
  * to the person who can fix it. The tenants and sites are recorded at the same
  * time, so they can be matched straight away. If anything fails, nothing is
- * saved.
+ * saved. A token that may read the networks but not the addresses, circuits or
+ * providers is saved, and the answer names what it cannot read.
  *
  * THE TOKEN IS ASKED FOR AGAIN whenever the address or certificate changes, so
  * the stored one is only ever sent where it was first tried. The trigger in
@@ -62,7 +63,7 @@ export const PUT = tenantRoute(
     }
 
     let secretId: string | null = null;
-    let tested: { version: string; tenants: number; sites: number } | null = null;
+    let tested: { version: string; tenants: number; sites: number; notReadable: string[] } | null = null;
     let lists: { tenants: ReturnType<typeof tenantRecord>[]; sites: ReturnType<typeof siteRecord>[] } | null = null;
 
     if (body.apiToken) {
@@ -74,7 +75,7 @@ export const PUT = tenantRoute(
           sites: (await listSites(target)).items.map(siteRecord),
         };
         await checkReadable(target);
-        tested = { version, tenants: lists.tenants.length, sites: lists.sites.length };
+        tested = { version, tenants: lists.tenants.length, sites: lists.sites.length, notReadable: await unreadable(target) };
       } catch (error) {
         if (error instanceof NetBoxError) {
           throw ApiError.invalid(`${error.message}. Nothing was saved.`, {

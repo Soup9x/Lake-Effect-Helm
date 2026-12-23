@@ -5,6 +5,7 @@
  * changing any of it is integration:network:manage.
  */
 import type { HelmTx as Tx } from '@/lib/db/client';
+import { usageOf, type Usage } from './addresses';
 import { readWorkerLiveness, type WorkerLiveness } from '@/lib/integrations/worker-liveness';
 
 export interface NetBoxConnection {
@@ -18,7 +19,8 @@ export interface NetBoxConnection {
   consecutiveFailures: number;
   lastError: string | null;
   networkCount: number;
-  /** Linked networks NetBox no longer has. */
+  circuitCount: number;
+  /** Linked records NetBox no longer has. */
   missingCount: number;
 }
 
@@ -79,7 +81,7 @@ export async function readNetBoxSettings(tx: Tx): Promise<NetBoxSettings> {
     id: string; base_url: string; tls_sha256: string | null;
     sync_enabled: boolean; sync_interval_minutes: number; status: string;
     last_success_at: Date | null; consecutive_failures: number; last_error: string | null;
-    network_count: number; missing_count: number;
+    network_count: number; circuit_count: number; missing_count: number;
   }[]>`
     SELECT c.id, c.base_url, c.config ->> 'tls_sha256' AS tls_sha256,
            c.sync_enabled, c.sync_interval_minutes, c.status::text AS status,
@@ -87,7 +89,9 @@ export async function readNetBoxSettings(tx: Tx): Promise<NetBoxSettings> {
            (SELECT count(*)::int FROM external_identity ei
              WHERE ei.connection_id = c.id AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')) AS network_count,
            (SELECT count(*)::int FROM external_identity ei
-             WHERE ei.connection_id = c.id AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')
+             WHERE ei.connection_id = c.id AND ei.external_type = 'netbox_circuit') AS circuit_count,
+           (SELECT count(*)::int FROM external_identity ei
+             WHERE ei.connection_id = c.id
                AND ei.profile ? 'missingSince') AS missing_count
     FROM integration_connection c
     WHERE c.provider = 'netbox'
@@ -161,6 +165,7 @@ export async function readNetBoxSettings(tx: Tx): Promise<NetBoxSettings> {
       consecutiveFailures: row.consecutive_failures,
       lastError: row.last_error,
       networkCount: row.network_count,
+      circuitCount: row.circuit_count,
       missingCount: row.missing_count,
     },
     tenants: tenants.map((t) => ({
@@ -205,4 +210,30 @@ export async function readNetBoxSettings(tx: Tx): Promise<NetBoxSettings> {
     },
     worker,
   };
+}
+
+/** What a network page sends to the browser; the usage counts all of them. */
+const SHOWN = 2000;
+
+export interface NetBoxAddressList {
+  rows: {
+    id: string; first: string; last: string | null; status: string | null; role: string | null;
+    dnsName: string | null; assignedTo: string | null; description: string | null; otherTenant: string | null;
+  }[];
+  total: number;
+  usage: Usage | null;
+}
+
+/** The addresses in one linked prefix (1640), in order, and how full it is. */
+export async function readNetBoxAddresses(tx: Tx, identityId: string, prefix: string): Promise<NetBoxAddressList> {
+  const all = await tx<{ first: string; last: string | null }[]>`
+    SELECT host(first_ip) AS first, host(last_ip) AS last FROM netbox_address WHERE identity_id = ${identityId}::uuid
+  `;
+  const rows = await tx<NetBoxAddressList['rows']>`
+    SELECT nb_id AS id, host(first_ip) AS first, host(last_ip) AS last, status, role, dns_name AS "dnsName",
+           assigned_to AS "assignedTo", description, other_tenant AS "otherTenant"
+    FROM netbox_address WHERE identity_id = ${identityId}::uuid
+    ORDER BY first_ip, kind DESC, nb_id LIMIT ${SHOWN}
+  `;
+  return { rows: rows.map((r) => ({ ...r })), total: all.length, usage: usageOf(prefix, all) };
 }

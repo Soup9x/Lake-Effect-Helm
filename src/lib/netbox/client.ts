@@ -19,6 +19,12 @@
  *   /api/ipam/vlan-groups/   which site a VLAN group is scoped to
  *   /api/ipam/prefixes/
  *   /api/ipam/vlans/
+ *   /api/ipam/ip-addresses/, /api/ipam/ip-ranges/
+ *   /api/circuits/circuits/, /api/circuits/providers/
+ *
+ * The last four came later (1640), so a token made before them may not be
+ * allowed to read them. listIfAllowed() says so instead of failing, and the
+ * networks go on syncing.
  *
  * VERSION. A prefix has been scoped (scope_type, scope_id) rather than given a
  * site since NetBox 4.2, so that is the oldest this reads.
@@ -71,7 +77,7 @@ const REMEDY = {
   tls_untrusted: 'If NetBox uses a self-signed certificate, fetch its fingerprint in the connection form and save it, or give NetBox a certificate this server trusts.',
   tls_pin_mismatch: 'The certificate changed since it was trusted. If you renewed or replaced it, fetch the new fingerprint and save it with the token. If you did not, find out why before trusting it.',
   unauthorized: 'Check the token was copied whole, is enabled and has not expired. If it has allowed IPs, they must include this server.',
-  forbidden: 'Give the token\'s user permission to view tenants, sites, locations, prefixes, VLANs and VLAN groups.',
+  forbidden: 'Give the token\'s user permission to view tenants, sites, locations, prefixes, VLANs and VLAN groups, and to import everything, IP addresses, IP ranges, circuits and providers.',
 } as const;
 
 function fromTransport(error: unknown): NetBoxError {
@@ -109,7 +115,7 @@ async function get(target: NetBoxTarget, path: string): Promise<Record<string, u
       headers: {
         authorization: authorizationFor(target.token),
         accept: 'application/json',
-        'user-agent': 'havron-helm/1 (+netbox-networks)',
+        'user-agent': 'havron-helm/1 (+netbox-sync)',
       },
       pinnedSha256: target.pinnedSha256,
       timeoutMs: target.timeoutMs ?? DEFAULT_TIMEOUT_MS,
@@ -233,6 +239,55 @@ export interface NetBoxVlan {
   description?: string;
 }
 
+export interface NetBoxAddress {
+  id: number;
+  address?: string;
+  vrf?: Ref | null;
+  tenant?: Ref | null;
+  status?: Choice | null;
+  role?: Choice | null;
+  dns_name?: string;
+  description?: string;
+  /** An interface of a device or a virtual machine, or an FHRP group. */
+  assigned_object?: (Ref & { device?: Ref | null; virtual_machine?: Ref | null }) | null;
+}
+export interface NetBoxRange {
+  id: number;
+  start_address?: string;
+  end_address?: string;
+  vrf?: Ref | null;
+  tenant?: Ref | null;
+  status?: Choice | null;
+  role?: Ref | null;
+  description?: string;
+}
+export interface NetBoxTermination {
+  id: number;
+  termination_type?: string | null;
+  termination_id?: number | null;
+  /** Kilobits per second, as every speed in NetBox. */
+  port_speed?: number | null;
+  /** Only when it is not the same as port_speed. */
+  upstream_speed?: number | null;
+  xconnect_id?: string;
+}
+export interface NetBoxCircuit {
+  id: number;
+  cid?: string;
+  provider?: Ref | null;
+  provider_account?: (Ref & { account?: string }) | null;
+  type?: Ref | null;
+  status?: Choice | null;
+  tenant?: Ref | null;
+  install_date?: string | null;
+  termination_date?: string | null;
+  commit_rate?: number | null;
+  description?: string;
+  termination_a?: NetBoxTermination | null;
+  termination_z?: NetBoxTermination | null;
+}
+export interface NetBoxProvider { id: number; name?: string; description?: string }
+
 export const listTenants = (t: NetBoxTarget) =>
   list<NetBoxTenant>(t, '/api/tenancy/tenants/', 'id,name,group,prefix_count');
 export const listSites = (t: NetBoxTarget) =>
@@ -247,7 +302,49 @@ export const listPrefixes = (t: NetBoxTarget) =>
 export const listVlans = (t: NetBoxTarget) =>
   list<NetBoxVlan>(t, '/api/ipam/vlans/', 'id,vid,name,status,tenant,site,group,role,description');
 
-/** That the token may read everything a sync reads, before it is saved. */
+export const listAddresses = (t: NetBoxTarget) =>
+  list<NetBoxAddress>(t, '/api/ipam/ip-addresses/',
+    'id,address,vrf,tenant,status,role,dns_name,description,assigned_object');
+export const listRanges = (t: NetBoxTarget) =>
+  list<NetBoxRange>(t, '/api/ipam/ip-ranges/', 'id,start_address,end_address,vrf,tenant,status,role,description');
+export const listCircuits = (t: NetBoxTarget) =>
+  list<NetBoxCircuit>(t, '/api/circuits/circuits/',
+    'id,cid,provider,provider_account,type,status,tenant,install_date,termination_date,commit_rate,description,termination_a,termination_z');
+export const listProviders = (t: NetBoxTarget) =>
+  list<NetBoxProvider>(t, '/api/circuits/providers/', 'id,name,description');
+
+/** The list, or null when the token has no permission for it. */
+export async function listIfAllowed<T>(read: Promise<NetBoxList<T>>): Promise<NetBoxList<T> | null> {
+  try {
+    return await read;
+  } catch (error) {
+    if (error instanceof NetBoxError && error.kind === 'forbidden') return null;
+    throw error;
+  }
+}
+
+const OPTIONAL = [
+  ['/api/ipam/ip-addresses/', 'IP addresses'],
+  ['/api/ipam/ip-ranges/', 'IP ranges'],
+  ['/api/circuits/circuits/', 'circuits'],
+  ['/api/circuits/providers/', 'providers'],
+] as const;
+
+/** What a sync would import and this token may not read, in words. */
+export async function unreadable(target: NetBoxTarget): Promise<string[]> {
+  const refused: string[] = [];
+  for (const [path, label] of OPTIONAL) {
+    try {
+      await get(target, `${path}?fields=id&limit=1`);
+    } catch (error) {
+      if (!(error instanceof NetBoxError && error.kind === 'forbidden')) throw error;
+      refused.push(label);
+    }
+  }
+  return refused;
+}
+
+/** That the token may read what every sync needs, before it is saved. */
 export async function checkReadable(target: NetBoxTarget): Promise<void> {
   for (const path of ['/api/dcim/locations/', '/api/ipam/vlan-groups/', '/api/ipam/prefixes/', '/api/ipam/vlans/']) {
     await get(target, `${path}?fields=id&limit=1`);

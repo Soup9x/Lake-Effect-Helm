@@ -91,7 +91,8 @@ export class FakeNetBox {
     this.requests.length = 0;
     this.authorizations.length = 0;
     for (const path of ['/api/tenancy/tenants/', '/api/dcim/sites/', '/api/dcim/locations/',
-      '/api/ipam/vlan-groups/', '/api/ipam/prefixes/', '/api/ipam/vlans/']) this.lists.set(path, []);
+      '/api/ipam/vlan-groups/', '/api/ipam/prefixes/', '/api/ipam/vlans/',
+      '/api/ipam/ip-addresses/', '/api/ipam/ip-ranges/', '/api/circuits/circuits/', '/api/circuits/providers/']) this.lists.set(path, []);
   }
 
   stop(): void {

@@ -1,5 +1,6 @@
 /**
- * NetBox sync (1630): prefixes and VLANs as each client's networks.
+ * NetBox sync (1630, 1640): prefixes and VLANs as each client's networks, with
+ * the addresses in them, and circuits as their ISP circuits.
  *
  * Which connections are due is helm.sync_due(…, 'netbox')'s answer, and each
  * run is opened with begin_sync_run and closed with finish_sync_run, like
@@ -26,10 +27,13 @@ import type { Job, JobContext, JobResult } from './runtime';
 import { describeError } from './runtime';
 import { getSecretService } from '../lib/services';
 import {
-  NetBoxError, listLocations, listPrefixes, listSites, listTenants, listVlanGroups, listVlans, readVersion,
+  NetBoxError, listAddresses, listCircuits, listIfAllowed, listLocations, listPrefixes, listProviders, listRanges,
+  listSites, listTenants, listVlanGroups, listVlans, readVersion,
   type NetBoxTarget,
 } from '../lib/netbox/client';
-import { planNetworks, siteRecord, tenantRecord, type Unassigned } from '../lib/netbox/networks';
+import { AddressIndex } from '../lib/netbox/addresses';
+import { addressRecord, planCircuits } from '../lib/netbox/circuits';
+import { EXAMPLES, planNetworks, siteRecord, tenantRecord, type Unassigned } from '../lib/netbox/networks';
 
 interface DueRow {
   tenant_id: string;
@@ -78,6 +82,11 @@ async function syncNetBox(ctx: JobContext): Promise<JobResult> {
 
     try {
       const counts = await syncOne(row.connection_id, actor, log);
+      const problems = [
+        ...(counts.failed > 0 ? [`${counts.failed} of the records could not be saved: ${counts.firstError}.`] : []),
+        ...(counts.notReadable.length > 0
+          ? [`The token may not read ${listed(counts.notReadable)}, so those were left as they were. Give its user permission to view them in NetBox.`] : []),
+      ];
       totals.connections += 1;
       totals.created += counts.created;
       totals.updated += counts.updated;
@@ -89,10 +98,10 @@ async function syncNetBox(ctx: JobContext): Promise<JobResult> {
         async (tx) => tx`
           SELECT helm.finish_sync_run(
             ${runId}::uuid,
-            ${counts.failed > 0 ? 'partial' : 'success'}::sync_run_status,
+            ${problems.length > 0 ? 'partial' : 'success'}::sync_run_status,
             ${counts.seen}, ${counts.created}, ${counts.updated}, ${counts.skipped}, ${counts.failed},
             NULL,
-            ${counts.failed > 0 ? `${counts.failed} network(s) could not be saved: ${counts.firstError}` : null},
+            ${problems.length > 0 ? problems.join(' ') : null},
             ${tx.json({
               unchanged: counts.unchanged, version: counts.version, containers: counts.containers,
               not_mapped: counts.notMapped, unassigned: counts.unassigned as never,
@@ -125,13 +134,16 @@ async function syncNetBox(ctx: JobContext): Promise<JobResult> {
   return { counts: totals, idle: totals.connections === 0 && totals.failed === 0 };
 }
 
+const listed = (words: string[]) =>
+  (words.length < 2 ? words.join('') : `${words.slice(0, -1).join(', ')} or ${words.at(-1)}`);
+
 interface SyncCounts {
-  /** Prefixes and VLANs NetBox listed. */
+  /** Prefixes, VLANs and circuits NetBox listed. */
   seen: number;
   created: number;
   updated: number;
   unchanged: number;
-  /** Containers, and anything whose tenant is not imported or not known. */
+  /** Containers, circuits not in service, and anything whose tenant is not imported or not known. */
   skipped: number;
   failed: number;
   firstError: string | null;
@@ -139,8 +151,10 @@ interface SyncCounts {
   containers: number;
   notMapped: number;
   unassigned: Unassigned;
-  /** Linked networks NetBox no longer has. Null when the read was not complete enough to say. */
-  missing: number | null;
+  /** What the token has no permission for, in words. */
+  notReadable: string[];
+  /** Linked records NetBox no longer has. What was not read completely is not judged. */
+  missing: number;
   locationsUpdated: number;
 }
 
@@ -184,6 +198,10 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
         vlanGroups: await listVlanGroups(target),
         prefixes: await listPrefixes(target),
         vlans: await listVlans(target),
+        addresses: await listIfAllowed(listAddresses(target)),
+        ranges: await listIfAllowed(listRanges(target)),
+        circuits: await listIfAllowed(listCircuits(target)),
+        providers: await listIfAllowed(listProviders(target)),
       };
     } finally {
       revealed.value.dispose();
@@ -220,18 +238,49 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
     vlans: read.vlans.items,
   }, clients);
 
+  const circuitPlan = planCircuits({
+    sites: read.sites.items, locations: read.locations.items, circuits: read.circuits?.items ?? [],
+  }, clients);
+
   const counts: SyncCounts = {
-    seen: read.prefixes.items.length + read.vlans.items.length,
+    seen: read.prefixes.items.length + read.vlans.items.length + (read.circuits?.items.length ?? 0),
     created: 0, updated: 0, unchanged: 0,
-    skipped: plan.containers + plan.notMapped + plan.unassigned.count,
+    skipped: plan.containers + plan.notMapped + plan.unassigned.count
+      + circuitPlan.notMapped + circuitPlan.unassigned.count,
     failed: 0, firstError: null,
-    version: read.version, containers: plan.containers, notMapped: plan.notMapped,
-    unassigned: plan.unassigned, missing: null, locationsUpdated,
+    version: read.version, containers: plan.containers, notMapped: plan.notMapped + circuitPlan.notMapped,
+    unassigned: {
+      count: plan.unassigned.count + circuitPlan.unassigned.count,
+      examples: [...plan.unassigned.examples, ...circuitPlan.unassigned.examples].slice(0, EXAMPLES),
+    },
+    notReadable: [
+      ...(read.addresses ? [] : ['IP addresses']), ...(read.ranges ? [] : ['IP ranges']),
+      ...(read.circuits ? [] : ['circuits']), ...(read.providers ? [] : ['providers']),
+    ],
+    missing: 0, locationsUpdated,
   };
+  const failed = (what: string, id: string, error: unknown) => {
+    counts.failed += 1;
+    const described = describeError(error);
+    counts.firstError ??= `${what}: ${String(described.error ?? 'failed')}`;
+    log.warn('record not saved', { what, id, ...described });
+  };
+
+  // A list is replaced whole, so with half of it unreadable or changing under
+  // the read, what Helm has stays.
+  const inside = read.addresses?.complete && read.ranges?.complete
+    ? new AddressIndex([
+      ...read.addresses.items.map((row) => ({ kind: 'address' as const, row })),
+      ...read.ranges.items.map((row) => ({ kind: 'range' as const, row })),
+    ], (item) => (item.kind === 'address'
+      ? { vrf: item.row.vrf?.id ?? null, first: item.row.address ?? '', last: item.row.address ?? '' }
+      : { vrf: item.row.vrf?.id ?? null, first: item.row.start_address ?? '', last: item.row.end_address ?? '' }))
+    : null;
 
   // Prefixes come first in the plan, so a VLAN's own entry is taken over by
   // its new prefix before anything else could claim it.
   for (const network of plan.networks) {
+    const organizationId = clients.get(network.nbTenantId)!;
     try {
       // One transaction each, so one bad record cannot undo the rest.
       const outcome = await withTenant(
@@ -239,9 +288,70 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
         async (tx) => {
           const [result] = await tx<{ outcome: 'created' | 'updated' | 'unchanged' }[]>`
             SELECT outcome FROM helm.upsert_netbox_network(
-              ${connectionId}::uuid, ${clients.get(network.nbTenantId)!}::uuid, ${network.kind},
+              ${connectionId}::uuid, ${organizationId}::uuid, ${network.kind},
               ${network.externalId}, ${network.vlanExternalId}, ${network.nbSiteId}, ${network.name},
               ${tx.json(network.values)}, ${tx.json(network.profile as never)})
+          `;
+          if (inside && network.kind === 'prefix') {
+            const rows = inside.within(network.vrfId, network.values.cidr ?? '')
+              .map((item) => addressRecord(item, organizationId, clients));
+            await tx`
+              SELECT helm.record_netbox_addresses(${connectionId}::uuid, ${network.externalId}, ${tx.json(rows as never)})
+            `;
+          }
+          return result?.outcome ?? 'unchanged';
+        },
+        { role: 'worker' },
+      );
+      counts[outcome] += 1;
+    } catch (error) {
+      failed(network.name, network.externalId, error);
+    }
+  }
+
+  // Each client's vendor for a provider, once, before the circuits that name it.
+  const vendors = new Map<string, string | null>();
+  const descriptions = new Map(read.providers?.items.map((p) => [String(p.id), p.description?.trim()]));
+  const vendorOf = async (organizationId: string, provider: { id: string; name: string }): Promise<string | null> => {
+    const key = `${provider.id}@${organizationId}`;
+    const known = vendors.get(key);
+    if (known !== undefined) return known;
+    const description = descriptions.get(provider.id);
+    try {
+      const vendor = await withTenant(
+        actor,
+        async (tx) => {
+          const [result] = await tx<{ node_id: string; outcome: 'created' | 'updated' | 'unchanged' }[]>`
+            SELECT node_id, outcome FROM helm.upsert_netbox_vendor(
+              ${connectionId}::uuid, ${organizationId}::uuid, ${provider.id}, ${provider.name},
+              ${tx.json({ kind: 'provider', id: provider.id, provider: provider.name, ...(description ? { description } : {}) })})
+          `;
+          return result!;
+        },
+        { role: 'worker' },
+      );
+      counts[vendor.outcome] += 1;
+      vendors.set(key, vendor.node_id);
+      return vendor.node_id;
+    } catch (error) {
+      failed(provider.name, provider.id, error);
+      vendors.set(key, null);
+      return null;
+    }
+  };
+
+  for (const circuit of circuitPlan.circuits) {
+    const organizationId = clients.get(circuit.nbTenantId)!;
+    try {
+      const vendorId = circuit.create && circuit.provider ? await vendorOf(organizationId, circuit.provider) : null;
+      const outcome = await withTenant(
+        actor,
+        async (tx) => {
+          const [result] = await tx<{ outcome: 'created' | 'updated' | 'unchanged' | 'skipped' }[]>`
+            SELECT outcome FROM helm.upsert_netbox_circuit(
+              ${connectionId}::uuid, ${organizationId}::uuid, ${circuit.externalId}, ${vendorId}::uuid,
+              ${circuit.nbSiteId}, ${circuit.create}, ${circuit.name},
+              ${tx.json(circuit.values)}, ${tx.json(circuit.profile as never)})
           `;
           return result?.outcome ?? 'unchanged';
         },
@@ -249,29 +359,31 @@ async function syncOne(connectionId: string, actor: Actor, log: JobContext['log'
       );
       counts[outcome] += 1;
     } catch (error) {
-      counts.failed += 1;
-      const described = describeError(error);
-      counts.firstError ??= `${network.name}: ${String(described.error ?? 'failed')}`;
-      log.warn('network not saved', { kind: network.kind, id: network.externalId, ...described });
+      failed(circuit.name, circuit.externalId, error);
     }
   }
 
-  if (read.prefixes.complete && read.vlans.complete) {
-    counts.missing = await withTenant(
-      actor,
-      async (tx) => {
-        let missing = 0;
-        for (const [kind, items] of [['prefix', read.prefixes.items], ['vlan', read.vlans.items]] as const) {
-          const [marked] = await tx<{ n: number }[]>`
-            SELECT helm.mark_netbox_missing(${connectionId}::uuid, ${kind}, ${items.map((i) => String(i.id))}::text[]) AS n
-          `;
-          missing += marked?.n ?? 0;
-        }
-        return missing;
-      },
-      { role: 'worker' },
-    );
-  }
+  // Prefixes and VLANs together: a VLAN's entry can become its prefix's.
+  const judged = [
+    ...(read.prefixes.complete && read.vlans.complete
+      ? [['prefix', read.prefixes.items], ['vlan', read.vlans.items]] as const : []),
+    ...(read.circuits?.complete ? [['circuit', read.circuits.items]] as const : []),
+    ...(read.providers?.complete ? [['provider', read.providers.items]] as const : []),
+  ];
+  counts.missing = await withTenant(
+    actor,
+    async (tx) => {
+      let missing = 0;
+      for (const [kind, items] of judged) {
+        const [marked] = await tx<{ n: number }[]>`
+          SELECT helm.mark_netbox_missing(${connectionId}::uuid, ${kind}, ${items.map((i) => String(i.id))}::text[]) AS n
+        `;
+        missing += marked?.n ?? 0;
+      }
+      return missing;
+    },
+    { role: 'worker' },
+  );
 
   return counts;
 }
