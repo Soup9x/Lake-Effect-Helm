@@ -24,10 +24,11 @@ import { getDekCache } from '../services';
 import { activeDataKey, dataKeyById } from '../secrets/keys';
 import { parseTotpEnrolment, TotpEnrolmentError } from '../secrets/totp-enrolment';
 import { ApiError } from '../api/errors';
+import type { ExportableEntry, VaultExportFormat } from './export';
 
 const FIELD = 'personal_vault';
 
-/** What is encrypted. Never leaves this module whole. */
+/** What is encrypted. Leaves this module whole only in the owner's own export. */
 interface Payload {
   password?: string;
   totp?: { seed: string; algorithm: TotpAlgorithm; digits: 6 | 7 | 8; periodSeconds: number };
@@ -375,7 +376,7 @@ export async function passwordOf(tx: HelmTx, tenantId: string, id: string): Prom
   return payload.password ?? null;
 }
 
-/** The current one-time code, generated here from the seed, which never leaves. */
+/** The current one-time code, generated here from the seed, which is not sent. */
 export async function currentCode(
   tx: HelmTx, tenantId: string, id: string,
 ): Promise<{ code: string; secondsRemaining: number; periodSeconds: number; digits: number; auditEventUid: string | null }> {
@@ -397,6 +398,53 @@ export async function currentCode(
   } finally {
     wipe(seed);
   }
+}
+
+/**
+ * Everything the owner has stored, opened, for a file they download
+ * (src/lib/personal/export.ts writes it).
+ *
+ * ONE AUDIT ROW for the whole export, in the transaction that reads it, with
+ * the format and the counts and no names. The route asks for the password
+ * first; this does not know how the caller proved who they are.
+ */
+export async function readVaultForExport(
+  tx: HelmTx, tenantId: string, options: { format: VaultExportFormat; includeTotp: boolean },
+): Promise<ExportableEntry[]> {
+  const rows = await tx<(Row & EnvelopeRow & { created_at: Date })[]>`
+    SELECT id, name, username, url, urls, notes, has_password, has_totp, created_at, updated_at,
+           data_key_id, secret_version, secret_ciphertext, secret_nonce, secret_tag, secret_aad
+    FROM personal_credential
+    ORDER BY lower(name), id
+  `;
+  if (rows.length === 0) throw ApiError.conflict('there are no passwords to export');
+
+  const entries: ExportableEntry[] = [];
+  for (const row of rows) {
+    const payload = await open(tx, tenantId, row.id, row);
+    entries.push({
+      id: row.id,
+      name: row.name,
+      username: row.username,
+      urls: readCredentialUrls(row.urls, row.url),
+      notes: row.notes,
+      password: payload.password ?? null,
+      totp: options.includeTotp ? payload.totp ?? null : null,
+      createdAt: row.created_at.toISOString(),
+      updatedAt: row.updated_at.toISOString(),
+    });
+  }
+
+  const counts = {
+    format: options.format,
+    entries: entries.length,
+    oneTimeCodes: entries.filter((e) => e.totp).length,
+  };
+  await tx`
+    SELECT helm.audit('personal_vault.exported', 'personal_credential', NULL, 'success',
+                      NULL, NULL, NULL, ${tx.json(counts)}::jsonb)
+  `;
+  return entries;
 }
 
 /* ------------------------------------------------------------------------- *

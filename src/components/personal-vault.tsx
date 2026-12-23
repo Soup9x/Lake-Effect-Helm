@@ -26,7 +26,7 @@ import { ImportFormatError, MAX_IMPORT_ENTRIES, parseVaultImport, type ParsedImp
  * Each entry has the same rows a client's credential has — username,
  * password, one-time code, website — with the same copy, show and open
  * controls, reading through the vault's own routes. Nothing here is a
- * client's, so nothing here appears in a client list, search or an export.
+ * client's, so nothing here appears in a client list, search or client export.
  *
  * WHAT THE PAGES PROMISE, and only that: nobody else can open these, an
  * administrator included. The server holds the key, as it does for every
@@ -419,7 +419,7 @@ function EntryDialog({ entry, onClose }: { entry: VaultEntry | null; onClose: ()
             <Input id="vault-totp" value={totp} onChange={(e) => { setTotp(e.target.value); if (e.target.value) setRemoveTotp(false); }}
                    placeholder={entry?.hasTotp ? 'Stored — paste a new seed to replace it' : 'otpauth://… or a base32 seed'}
                    autoComplete="off" spellCheck={false} maxLength={4096} disabled={removeTotp} />
-            <FieldHint>Optional. Codes are generated here; the seed is never shown again.</FieldHint>
+            <FieldHint>Optional. Codes are generated here; the seed is not shown again, only written to a file if you export.</FieldHint>
             {entry?.hasTotp && (
               <label className="flex items-center gap-2 text-xs text-ink-muted">
                 <input type="checkbox" checked={removeTotp}
