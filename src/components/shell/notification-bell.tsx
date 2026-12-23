@@ -144,7 +144,7 @@ export function NotificationBell({ unread }: { unread: number }) {
               onMarkRead={(id) => void inbox.markRead([id])}
               onDismiss={(id) => void inbox.dismiss([id])}
               onNavigate={() => setOpen(false)}
-              className="max-h-[min(24rem,calc(100vh-10rem))] overflow-y-auto overscroll-contain py-1"
+              className="max-h-[min(24rem,calc(100dvh-10rem))] overflow-y-auto overscroll-contain py-1"
             />
           )}
 

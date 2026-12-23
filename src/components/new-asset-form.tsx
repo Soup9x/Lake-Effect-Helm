@@ -95,18 +95,20 @@ const NAME_IS_EXTRA = new Set(['domain']);
 /**
  * Kinds whose whole Details form is asked for at creation, rather than in
  * Edit details afterwards, each with the one field the kind is created by —
- * asked for above, so left out here. A domain is documented once, from the
+ * asked for above, so left out here — or null when it has none. A domain is documented once, from the
  * registrar's page, with everything in front of you; a network the same way,
  * from the firewall's: making somebody save it and then open it again to type
- * the subnet and gateway was the complaint.
+ * the subnet and gateway was the complaint. An ISP circuit likewise, from the
+ * provider's paperwork: circuit id, speeds, static block, gateway, account.
  */
-const DETAILS_AT_CREATE: Record<string, string> = {
+const DETAILS_AT_CREATE: Record<string, string | null> = {
   domain: 'domain_name',
   network: 'kind',
+  isp_circuit: null,
 };
 const detailsAtCreate = (nodeType: string) => {
   const askedAbove = DETAILS_AT_CREATE[nodeType];
-  return askedAbove ? detailFieldsFor(nodeType).filter((f) => f.key !== askedAbove) : [];
+  return askedAbove !== undefined ? detailFieldsFor(nodeType).filter((f) => f.key !== askedAbove) : [];
 };
 
 const humanise = (v: string) => v.replace(/_/g, ' ').replace(/^./, (c) => c.toUpperCase());
@@ -270,7 +272,7 @@ export function NewAssetForm({
            makes somebody check they are in the right place. */
         title={
           lockedNodeType
-            ? `New ${(KINDS.find(([v]) => v === lockedNodeType)?.[1] ?? 'asset').toLowerCase()}`
+            ? `New ${(KINDS.find(([v]) => v === lockedNodeType)?.[1] ?? 'asset').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}`
             : 'Document an asset'
         }
         icon={Server}
@@ -363,7 +365,9 @@ export function NewAssetForm({
 
           {detailFields.length > 0 && (
             <fieldset className="space-y-2 rounded-md border border-border p-3">
-              <legend className="px-1 text-sm font-medium text-ink">{humanise(nodeType)} details</legend>
+              <legend className="px-1 text-sm font-medium text-ink">
+                {KINDS.find(([v]) => v === nodeType)?.[1] ?? humanise(nodeType)} details
+              </legend>
               <DetailFieldInputs
                 fields={detailFields}
                 draft={detail}

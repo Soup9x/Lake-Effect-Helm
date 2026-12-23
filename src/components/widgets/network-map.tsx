@@ -1032,7 +1032,7 @@ export function NetworkMapWidget({ data }: { data: NetworkMapData }) {
 
       <div
         ref={wrapRef}
-        className={cn('relative h-[28rem] flex-auto shrink sm:h-[36rem]', fullscreen && 'h-[calc(100vh-3.5rem)] sm:h-[calc(100vh-3.5rem)]')}
+        className={cn('relative h-[28rem] flex-auto shrink sm:h-[36rem]', fullscreen && 'h-[calc(100dvh-3.5rem)] sm:h-[calc(100dvh-3.5rem)]')}
       >
         <canvas
           ref={canvasRef}

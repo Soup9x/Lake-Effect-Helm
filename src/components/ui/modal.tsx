@@ -103,7 +103,7 @@ export function Modal({
         <Dialog.Content
           className={cn(
             'fixed left-1/2 top-1/2 z-50 w-[calc(100vw-2rem)] -translate-x-1/2 -translate-y-1/2',
-            'max-h-[calc(100vh-4rem)] overflow-y-auto rounded-lg border border-border-strong',
+            'max-h-[calc(100dvh-4rem)] overflow-y-auto rounded-lg border border-border-strong',
             'bg-surface-raised p-5 shadow-xl',
             'data-[state=open]:animate-in data-[state=open]:fade-in-0 data-[state=open]:zoom-in-95',
             size === 'lg' ? 'max-w-3xl' : 'max-w-xl',

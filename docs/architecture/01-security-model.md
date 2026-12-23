@@ -611,6 +611,12 @@ the database, not only the routes:
 - *The personal vault.* The extension may insert and update its person's
   entries (two policies) and still cannot delete one. Saves are audited as
   `personal_vault.saved`, without the entry's name.
+- *Exporting the personal vault* is the owner's alone and never the extension's:
+  `POST /api/personal/vault/export` refuses every token and Field view, asks for
+  the password (or sign-in provider) and any enrolled authenticator code each
+  time, and writes one `personal_vault.exported` audit row with counts and no
+  names. The file is plain text, so other password managers can read it, and
+  Helm keeps no copy.
 
 In the browser, a script runs on https pages only once the person turns on the
 field icon or the save prompt, and is trusted no further than the page: it can

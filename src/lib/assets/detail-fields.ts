@@ -206,6 +206,8 @@ export const DETAIL_FIELDS: Readonly<Record<string, readonly DetailField[]>> = {
     integer('upload_mbps', 'Upload (Mbps)', 1),
     bool('is_primary', 'Primary circuit'),
     { key: 'static_ip_block', label: 'Static IP block', kind: 'text', pg: 'cidr', hint: 'e.g. 203.0.113.8/29' },
+    inet('gateway', 'Gateway', 'e.g. 203.0.113.9'),
+    inet('subnet_mask', 'Subnet mask', 'e.g. 255.255.255.248'),
     text('account_number', 'Account number'),
     text('support_phone', 'Support phone'),
     date('contract_ends_at', 'Contract ends'),
