@@ -41,12 +41,13 @@
  * generator, on purpose.
  */
 import type { ExtensionDestinations, ExtensionEntry, ExtensionLookup, ExtensionSaved } from '../../src/lib/extension/types';
+import { requestAccess } from './access';
 import { LOCK_REQUIRED, call, renewIfDue, type Result } from './api';
 import { formInPage, type FillValues, type FormProbe } from './fill';
 import { MAX_FAILURES, getLock, lockNow, lockState, unlock, type LockConfig } from './lock';
 import { destinationPicker } from './picker';
 import { mountSettings } from './settings';
-import { getPairing, getServer, getSettings, setSettings } from './store';
+import { getPairing, getServer, getSettings } from './store';
 import { applyRememberedTheme, applyTheme } from './theme';
 
 applyRememberedTheme();
@@ -670,15 +671,10 @@ async function autofillNudge(): Promise<HTMLElement | null> {
     el('div', { class: 'row' }, on, later));
   on.addEventListener('click', () => {
     // From the click itself: the browser asks only for a user gesture.
-    chrome.permissions.request({ origins: ['https://*/*'] }, (granted) => {
-      void chrome.storage.local.set({ autofillNudged: true });
-      if (!granted) {
-        card.remove();
-        return;
-      }
-      void setSettings({ inlineMenu: true, offerToSave: true }).then(() => {
-        card.replaceChildren(el('p', {}, 'On. Reload a sign-in page to see Helm in its fields. Change this in settings.'));
-      });
+    void chrome.storage.local.set({ autofillNudged: true });
+    requestAccess({ origins: ['https://*/*'], settings: { inlineMenu: true, offerToSave: true } }, (granted) => {
+      if (granted) card.replaceChildren(el('p', {}, 'On. Reload a sign-in page to see Helm in its fields. Change this in settings.'));
+      else card.remove();
     });
   });
   later.addEventListener('click', () => {

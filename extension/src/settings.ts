@@ -9,13 +9,13 @@
  * fields or the save prompt is turned on, since both need a script in the
  * page; the browser shows the person what it is granting. Both must be asked
  * for straight from a click, which is why they are requested before anything
- * awaits.
+ * awaits; access.ts asks, and finishes the job if asking closes the popup.
  *
  * PAIRING opens Helm in a tab, which closes the popup; opening the popup
  * again shows the fingerprint to check against the one Helm shows.
  */
-import { PAIR_PATH } from '../../src/lib/extension/pairing-protocol';
 import type { ExtensionMe } from '../../src/lib/extension/types';
+import { requestAccess } from './access';
 import { call, lockRequired, signOut } from './api';
 import { browserName, platformName } from './browser';
 import { normaliseServer } from './server';
@@ -25,8 +25,7 @@ import {
   type LockMethod, type UnlockResult,
 } from './lock';
 import {
-  clearPairing, fingerprint, getKey, getPairing, getPending, getServer, getSettings, makePendingKey, randomState,
-  setPending, setServer, setSettings, type Settings, type TimeoutAction,
+  fingerprint, getKey, getPairing, getPending, getServer, getSettings, setSettings, type Settings, type TimeoutAction,
 } from './store';
 
 const ALL_HTTPS = { origins: ['https://*/*'] };
@@ -104,7 +103,7 @@ export function mountSettings(root: HTMLElement): { refresh: () => Promise<void>
     }) as HTMLInputElement;
     input.value = server ?? '';
     const note = el('p', { class: 'muted small', id: 'server-note' },
-      'The address you sign in to Helm at. The browser asks you to let the extension reach it.');
+      'The address you sign in to Helm at. The browser asks you to let the extension reach it. If this window closes when you allow it, open Helm again to carry on.');
     const form = el('form', { class: 'row' }, input, el('button', { type: 'submit', class: 'primary' }, 'Save'));
     form.addEventListener('submit', (event) => {
       event.preventDefault();
@@ -114,38 +113,23 @@ export function mountSettings(root: HTMLElement): { refresh: () => Promise<void>
         return;
       }
       // Straight from the click: the browser only asks for a user gesture.
-      chrome.permissions.request({ origins: [`${origin}/*`] }, (granted) => {
-        void (async () => {
-          if (!granted) {
-            note.textContent = 'The extension needs access to your Helm address to look credentials up.';
-            return;
-          }
-          const previous = await getServer();
-          if (previous && previous !== origin) {
-            await clearPairing();
-            await chrome.permissions.remove({ origins: [`${previous}/*`] }).catch(() => false);
-          }
-          await setServer(origin);
-          await refresh();
-        })();
+      requestAccess({ origins: [`${origin}/*`], server: origin }, (granted) => {
+        if (granted) void refresh();
+        else note.textContent = 'The extension needs access to your Helm address to look credentials up.';
       });
     });
     return section('Helm server', form, note);
   }
 
+  /**
+   * The service worker opens the tab and remembers it (background.ts): a new
+   * tab closes the popup, and with it anything here still to run. The cards
+   * are drawn again when the pairing in progress is stored. The browser's
+   * name is asked for here because only a page has navigator.brave.
+   */
   async function startPairing(): Promise<void> {
-    const server = await getServer();
-    if (!server) return;
-    const [key, browser] = await Promise.all([makePendingKey(), browserName()]);
-    const state = randomState();
-    const label = `${browser} on ${platformName()}`;
-    const fragment = new URLSearchParams({
-      key: key.publicKey, label, browser, version: chrome.runtime.getManifest().version, state,
-    });
-    const tab = await chrome.tabs.create({ url: `${server}${PAIR_PATH}#${fragment.toString()}` });
-    if (tab.id === undefined) return;
-    await setPending({ state, tabId: tab.id, origin: server, label });
-    await refresh();
+    const browser = await browserName();
+    await chrome.runtime.sendMessage({ kind: 'helm-pair-start', browser, label: `${browser} on ${platformName()}` });
   }
 
   async function accountCard(server: string): Promise<HTMLElement> {
@@ -337,13 +321,10 @@ export function mountSettings(root: HTMLElement): { refresh: () => Promise<void>
         void setSettings({ [key]: false });
         return;
       }
-      chrome.permissions.request(ALL_HTTPS, (ok) => {
-        if (!ok) {
-          box.checked = false;
-          note.textContent = 'The browser did not give the extension access to web pages, so this stays off.';
-          return;
-        }
-        void setSettings({ [key]: true });
+      requestAccess({ ...ALL_HTTPS, settings: { [key]: true } }, (ok) => {
+        if (ok) return;
+        box.checked = false;
+        note.textContent = 'The browser did not give the extension access to web pages, so this stays off.';
       });
     };
     const never = settings.neverSave.length

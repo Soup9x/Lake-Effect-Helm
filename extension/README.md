@@ -35,7 +35,8 @@ How it is secured, and why, is in
 | `src/guard.ts` | Ignores clicks in those two while the page hides or covers them (clickjacking). |
 | `src/picker.ts` | Where a login goes: your passwords, or a client, a location and tags. |
 | `src/options.ts` | The options page: the same settings, on a page of their own. |
-| `src/background.ts` | Finishes a pairing, renews the token daily, clears the clipboard, registers the page script. |
+| `src/access.ts` | Asks the browser for access to a site, and finishes what it was for if asking closed the popup. |
+| `src/background.ts` | Starts and finishes a pairing, renews the token daily, clears the clipboard, registers the page script. |
 | `src/offscreen.ts` | Clears the clipboard (an offscreen page is the only way an extension can). |
 | `src/api.ts` | Every call to Helm: the token plus the device-key signature. |
 | `src/store.ts` | Where things are kept: chrome.storage for settings and the token, IndexedDB for the key. |
