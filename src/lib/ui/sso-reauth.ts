@@ -15,8 +15,15 @@
  * open it synchronously. It is only an identifier: the server ties it to this
  * session's user and tenant when the provider sign-in lands, and a one-shot
  * action spends it once.
+ *
+ * INSTALLED AS AN APP (a Home Screen icon), iOS shows the sign-in in a sheet
+ * of its own over the app, and what window.open() returns for it cannot be
+ * relied on: null, or a window that says it is closed. So there neither
+ * counts as an answer. This keeps polling until the sign-in lands or the
+ * person presses Cancel (the caller's AbortSignal).
  */
 import { apiFetch } from './api';
+import { isStandalone } from './standalone';
 
 export const REAUTH_MESSAGE = 'helm-sso-reauth';
 export const REAUTH_CHANNEL = 'helm-sso-reauth';
@@ -52,11 +59,12 @@ function newTicket(): string {
 }
 
 /** Call from the click handler itself, not after an await. */
-export function confirmWithSso(): Promise<SsoOutcome> {
+export function confirmWithSso(signal?: AbortSignal): Promise<SsoOutcome> {
   const ticket = newTicket();
   const url = `/api/auth/reauth/sso/start?t=${encodeURIComponent(ticket)}`;
   const win = window.open(url, 'helm-sso-reauth', 'popup=yes,width=520,height=720');
-  if (!win) return Promise.resolve({ kind: 'blocked' });
+  const installed = isStandalone();
+  if (!win && !installed) return Promise.resolve({ kind: 'blocked' });
 
   return new Promise<SsoOutcome>((resolve) => {
     let settled = false;
@@ -70,6 +78,7 @@ export function confirmWithSso(): Promise<SsoOutcome> {
       window.removeEventListener('message', onMessage);
       channel?.close();
       clearInterval(timer);
+      signal?.removeEventListener('abort', onAbort);
       resolve(outcome);
     };
 
@@ -85,6 +94,9 @@ export function confirmWithSso(): Promise<SsoOutcome> {
     };
     window.addEventListener('message', onMessage);
 
+    const onAbort = () => settle({ kind: 'cancelled' });
+    signal?.addEventListener('abort', onAbort);
+
     if (typeof BroadcastChannel !== 'undefined') {
       channel = new BroadcastChannel(REAUTH_CHANNEL);
       channel.onmessage = (event) => fromMessage(event.data);
@@ -99,7 +111,7 @@ export function confirmWithSso(): Promise<SsoOutcome> {
 
       // Closed without landing: give a message in flight one more poll, then
       // call it a dismissal.
-      if (win.closed) {
+      if (!installed && win?.closed) {
         if (closedSince === null) closedSince = Date.now();
         else if (Date.now() - closedSince >= POLL_MS) settle({ kind: 'cancelled' });
       }
