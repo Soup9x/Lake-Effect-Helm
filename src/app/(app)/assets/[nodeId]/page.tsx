@@ -52,6 +52,9 @@ import { sentinelOneAgentUrl } from '@/lib/sentinelone/links';
 import { ProxmoxProfileCard } from '@/components/proxmox-profile-card';
 import type { ProxmoxProfile } from '@/lib/proxmox/machines';
 import { proxmoxResourceUrl } from '@/lib/proxmox/links';
+import { NetBoxProfileCard } from '@/components/netbox-profile-card';
+import type { NetBoxProfile } from '@/lib/netbox/networks';
+import { netBoxObjectUrl } from '@/lib/netbox/links';
 import { syncSourceLabel } from '@/lib/integrations/sync-source';
 import { DeviceChecksCard } from '@/components/device-checks-card';
 import { readDeviceChecks } from '@/lib/devices/checkins';
@@ -392,6 +395,16 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       ORDER BY ei.last_synced_at DESC LIMIT 1
     `;
 
+    // What NetBox says about a network (1630).
+    const [netBoxProfile] = node.node_type !== 'network' ? [] : await tx<{ profile: NetBoxProfile; last_synced_at: Date; base_url: string }[]>`
+      SELECT ei.profile, ei.last_synced_at, c.base_url
+      FROM external_identity ei
+      JOIN integration_connection c ON c.id = ei.connection_id
+      WHERE ei.node_id = ${node.id}::uuid AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')
+        AND ei.profile IS NOT NULL
+      ORDER BY ei.profile ? 'missingSince', ei.last_synced_at DESC LIMIT 1
+    `;
+
     // Check-ins, likely duplicates and location hints (1500).
     const checks = node.node_type === 'device' ? await readDeviceChecks(tx, node.id) : null;
     const [wide] = await tx<{ wide: boolean }[]>`SELECT helm.is_tenant_wide() AS wide`;
@@ -400,6 +413,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
       checks, tenantWide: wide?.wide ?? false,
       synced, ninjaProfile: ninjaProfile ?? null, action1Profile: action1Profile ?? null,
       sentinelOneProfile: sentinelOneProfile ?? null, proxmoxProfile: proxmoxProfile ?? null,
+      netBoxProfile: netBoxProfile ?? null,
       node, detail: detailRows.shown, detailRaw: detailRows.raw, edges, secrets, sites, record, template, schedules, runs, diagrams,
       attachments, documents, device,
       canDeleteAttachments: session.permissions.includes('asset:delete'),
@@ -418,7 +432,7 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
 
   if (!data) notFound();
   const {
-    checks, tenantWide, synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile,
+    checks, tenantWide, synced, ninjaProfile, action1Profile, sentinelOneProfile, proxmoxProfile, netBoxProfile,
     node, detail, detailRaw, edges, secrets, sites, record, template, schedules, runs, diagrams, totp, canReveal, canManageSeed, canChangePassword,
     canAuthorProcedures, canRunChecklists, assignable, checkSetting, checkRow,
     attachments, documents, canDeleteAttachments, device, history,
@@ -982,6 +996,14 @@ export default async function AssetPage({ params }: { params: Promise<{ nodeId: 
                 proxmoxUrl={proxmoxProfile.profile.kind === 'node'
                   ? proxmoxResourceUrl(proxmoxProfile.base_url, 'node', proxmoxProfile.profile.node)
                   : proxmoxResourceUrl(proxmoxProfile.base_url, proxmoxProfile.profile.kind, proxmoxProfile.profile.vmid)}
+              />
+            )}
+            {netBoxProfile && (
+              <NetBoxProfileCard
+                profile={netBoxProfile.profile}
+                syncedAt={netBoxProfile.last_synced_at.toISOString()}
+                netBoxUrl={netBoxObjectUrl(netBoxProfile.base_url, netBoxProfile.profile.kind, netBoxProfile.profile.id)}
+                cidr={(detail.cidr as string | null | undefined) ?? null}
               />
             )}
             {checkNote}

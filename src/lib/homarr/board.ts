@@ -183,6 +183,7 @@ const PROVIDER_LABELS: Record<string, string> = {
   sentinelone: 'SentinelOne',
   microsoft_graph: 'Microsoft 365',
   proxmox: 'Proxmox',
+  netbox: 'NetBox',
 };
 
 export function providerLabel(provider: string): string {

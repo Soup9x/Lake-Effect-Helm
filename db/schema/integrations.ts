@@ -148,6 +148,44 @@ export const sentineloneSite = pgTable('sentinelone_site', {
 ]);
 
 /**
+ * NetBox's tenants and the client each imports to (1630): a null organization
+ * is listed and not imported, and excludedAt says whether somebody chose that.
+ */
+export const netboxTenant = pgTable('netbox_tenant', {
+  tenantId: uuid('tenant_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  nbTenantId: text('nb_tenant_id').notNull(),
+  name: text('name').notNull(),
+  groupName: text('group_name'),
+  organizationId: uuid('organization_id'),
+  excludedAt: tstz('excluded_at'),
+  prefixCount: integer('prefix_count'),
+  seenAt: tstz('seen_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.nbTenantId] }),
+]);
+
+/** NetBox's sites and the location a person said each is (1630). */
+export const netboxSite = pgTable('netbox_site', {
+  tenantId: uuid('tenant_id').notNull(),
+  connectionId: uuid('connection_id').notNull(),
+  nbSiteId: text('nb_site_id').notNull(),
+  nbTenantId: text('nb_tenant_id'),
+  name: text('name').notNull(),
+  address: text('address'),
+  siteId: uuid('site_id'),
+  excludedAt: tstz('excluded_at'),
+  /** Field -> what the sync last wrote to the location. */
+  applied: jsonb('applied').notNull().default({}),
+  seenAt: tstz('seen_at').notNull().defaultNow(),
+  updatedAt: tstz('updated_at').notNull().defaultNow(),
+}, (t) => [
+  primaryKey({ columns: [t.connectionId, t.nbSiteId] }),
+  index('netbox_site_site_idx').on(t.siteId),
+]);
+
+/**
  * SentinelOne's unresolved threats for mapped sites (1360): the current list,
  * replaced each sync. The device is joined through external_identity when read.
  */

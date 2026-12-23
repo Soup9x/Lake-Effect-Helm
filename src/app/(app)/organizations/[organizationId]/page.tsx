@@ -171,6 +171,20 @@ export default async function OrganizationPage({
       ORDER BY lower(display_name)
     `;
 
+    // The NetBox tenants that import here (1630), and how many of this client's
+    // networks the sync keeps. Tenant-wide actors only, by netbox_tenant's RLS.
+    const [netbox] = await tx<{ tenants: string; base_url: string; last_success_at: Date | null; networks: number }[]>`
+      SELECT string_agg(t.name, ', ' ORDER BY lower(t.name)) AS tenants, c.base_url, c.last_success_at,
+             (SELECT count(*)::int FROM external_identity ei
+              JOIN asset_node n ON n.id = ei.node_id
+              WHERE ei.connection_id = c.id AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')
+                AND n.organization_id = ${organizationId}::uuid) AS networks
+      FROM netbox_tenant t
+      JOIN integration_connection c ON c.id = t.connection_id
+      WHERE t.organization_id = ${organizationId}::uuid
+      GROUP BY c.id
+    `;
+
     // Device lifecycle (1460): judged in TypeScript, so read after the rest.
     const lifecycleDevices = await loadLifecycleDevices(tx, { organizationId });
     const lifecycle = lifecycleDevices.length === 0 ? null : {
@@ -181,7 +195,7 @@ export default async function OrganizationPage({
     return {
       organization, sites, contacts, assets, credentials, expiries, lifecycle,
       health, pinned, folders, documents, pages,
-      recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, sentinelone, proxmox,
+      recentlyUpdated, recentlyViewed, activity, runs, documentationHealth, ninja, action1, sentinelone, proxmox, netbox: netbox ?? null,
       canWriteOrganization: session.permissions.includes('organization:write'),
       canDeleteOrganization: session.permissions.includes('organization:delete'),
       canDeleteDocuments: session.permissions.includes('asset:delete'),
@@ -216,7 +230,7 @@ export default async function OrganizationPage({
     organization, sites, contacts, assets, credentials, expiries, lifecycle, health, pinned,
     folders, documents, pages, recentlyUpdated, recentlyViewed, activity, runs,
     canDeleteDocuments, canReadAudit, canSeeAccessCounts,
-    documentationHealth, canWriteOrganization, canDeleteOrganization, ninja, action1, sentinelone, proxmox,
+    documentationHealth, canWriteOrganization, canDeleteOrganization, ninja, action1, sentinelone, proxmox, netbox,
   } = data;
 
   // Which image the avatar loads, and the same rule the clients list and the
@@ -447,6 +461,20 @@ export default async function OrganizationPage({
                 {proxmox.length === 1 ? 'Open in Proxmox' : p.display_name} <ExternalLink className="size-3" aria-hidden />
               </a>
             ))}
+          </p>
+        )}
+        {netbox && (
+          <p className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-1 text-sm text-ink-muted"
+            title={`Kept current by the NetBox sync, from ${netbox.tenants}`}>
+            <span className="flex items-center gap-1.5 text-ink">
+              <Cloud className="size-3.5 text-ink-faint" aria-hidden />
+              NetBox · {netbox.last_success_at ? `synced ${formatDateTime(netbox.last_success_at.toISOString())}` : 'not synced yet'}
+            </span>
+            <span className="text-xs">{netbox.networks} {netbox.networks === 1 ? 'network' : 'networks'}</span>
+            <a href={netbox.base_url} target="_blank" rel="noopener noreferrer"
+              className="inline-flex items-center gap-1 text-xs text-brand hover:underline">
+              Open in NetBox <ExternalLink className="size-3" aria-hidden />
+            </a>
           </p>
         )}
         <div className="mb-4">

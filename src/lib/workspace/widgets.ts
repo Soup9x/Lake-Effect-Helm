@@ -84,7 +84,7 @@ export const WIDGETS: Record<WidgetKey, WidgetMeta> = {
   integration_health: {
     key: 'integration_health',
     title: 'Integration health',
-    description: 'NinjaOne, Action1, SentinelOne, Microsoft 365 and Proxmox: when each last synced, and what failed.',
+    description: 'NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox and NetBox: when each last synced, and what failed.',
   },
   device_attention: {
     key: 'device_attention',
