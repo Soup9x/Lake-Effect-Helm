@@ -272,7 +272,7 @@ export function NewAssetForm({
            makes somebody check they are in the right place. */
         title={
           lockedNodeType
-            ? `New ${(KINDS.find(([v]) => v === lockedNodeType)?.[1] ?? 'asset').toLowerCase()}`
+            ? `New ${(KINDS.find(([v]) => v === lockedNodeType)?.[1] ?? 'asset').replace(/^[A-Z](?=[a-z])/, (c) => c.toLowerCase())}`
             : 'Document an asset'
         }
         icon={Server}
