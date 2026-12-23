@@ -121,6 +121,8 @@ const CHECK_SENTENCES: Record<string, string> = {
   network_gateway_in_cidr: 'the gateway must sit inside the subnet',
   network_dhcp_range_ordered: 'the DHCP range must start before it ends',
   network_vlan_range: 'a VLAN ID is between 1 and 4094',
+  circuit_gateway_is_host: 'the gateway is a single address, such as 203.0.113.9',
+  circuit_subnet_mask_valid: 'the subnet mask must be a dotted mask, such as 255.255.255.248',
   domain_expiry_after_registration: 'a domain must expire after it was registered',
 };
 

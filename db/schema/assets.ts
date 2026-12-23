@@ -308,6 +308,8 @@ export const ispCircuit = pgTable('isp_circuit', {
   uploadMbps: integer('upload_mbps'),
   isPrimary: boolean('is_primary').notNull().default(false),
   staticIpBlock: cidr('static_ip_block'),
+  gateway: inet('gateway'),
+  subnetMask: inet('subnet_mask'),
   handoffDeviceNodeId: uuid('handoff_device_node_id'),
   accountNumber: text('account_number'),
   supportPhone: text('support_phone'),
