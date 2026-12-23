@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
-import { MAX_SELECTION, bulkAddTags, bulkRemoveTags, auditEntity } from '@/lib/bulk/service';
+import { MAX_SELECTION, bulkAddTags, bulkRemoveTags } from '@/lib/bulk/service';
+import { auditBulk, clientsOf } from '@/lib/bulk/audit';
 
 const schema = z.object({
   target: z.enum(['client', 'node', 'contact', 'document', 'site']),
@@ -39,16 +40,12 @@ export const POST = tenantRoute(
     // Audited as ONE event naming the whole selection rather than N events.
     // "Somebody tagged 40 clients" is the fact worth reading back; forty
     // identical rows is the same fact spread thin enough to scroll past.
-    await tx`
-      SELECT helm.audit(
-        ${`bulk.tag_${body.mode}`},
-        ${auditEntity(body.target)},
-        NULL::uuid,
-        'success'::audit_outcome,
-        NULL::uuid, NULL::uuid, NULL::text,
-        ${tx.json({ count: outcome.affected.length, tags: body.tags, ids: outcome.affected })}::jsonb
-      )
-    `;
+    await auditBulk(tx, {
+      action: `bulk.tag_${body.mode}`,
+      target: body.target,
+      clients: await clientsOf(tx, body.target, outcome.affected),
+      metadata: { count: outcome.affected.length, tags: body.tags, ids: outcome.affected },
+    });
 
     return { affected: outcome.affected.length, ids: outcome.affected };
   },

@@ -15,6 +15,7 @@
 import { withTenant } from '../db/client';
 import type { ActorRef } from '../secrets/service';
 import { ApiError } from '../api/errors';
+import { auditBulk, clientsOf } from '../bulk/audit';
 
 export interface SiteCopy {
   id: string;
@@ -56,11 +57,12 @@ export async function copySites(actor: ActorRef, ids: readonly string[]): Promis
       copies.push({ id: copy.id, sourceId: source.id, name: copy.name });
     }
 
-    await tx`
-      SELECT helm.audit('bulk.copy', 'site', NULL::uuid, 'success'::audit_outcome,
-                        NULL::uuid, NULL::uuid, NULL::text,
-                        ${tx.json({ count: copies.length, copies: copies.map((c) => ({ id: c.id, sourceId: c.sourceId })) })}::jsonb)
-    `;
+    await auditBulk(tx, {
+      action: 'bulk.copy',
+      target: 'site',
+      clients: await clientsOf(tx, 'site', unique),
+      metadata: { count: copies.length, copies: copies.map((c) => ({ id: c.id, sourceId: c.sourceId })) },
+    });
     return copies;
   });
 }

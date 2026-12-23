@@ -134,7 +134,7 @@ describe('data key rotation', () => {
         WHERE entity_id = ${secretId}::uuid AND reason = 'data key rotation'
         ORDER BY chain_seq
       `;
-      expect(rows.map((r) => r.action)).toEqual(['secret.revealed', 'secret.rotated']);
+      expect(rows.map((r) => r.action)).toEqual(['secret.revealed', 'secret.reencrypted']);
     } finally {
       await sql.end();
     }

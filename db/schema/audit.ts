@@ -100,6 +100,7 @@ export const AUDIT_ACTIONS = {
   secretRevealDenied: 'secret.reveal_denied',
   secretCreated: 'secret.created',
   secretRotated: 'secret.rotated',
+  secretReencrypted: 'secret.reencrypted',
   secretCopied: 'secret.copied',
   secretWriteDenied: 'secret.write_denied',
 } as const;

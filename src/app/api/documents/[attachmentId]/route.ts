@@ -59,10 +59,15 @@ export const PATCH = tenantRoute(
       body.filename = check.filename;
     }
 
-    let rows: { id: string; filename: string; is_internal_only: boolean; archived_at: Date | null }[];
+    // What it was, so archiving something already archived is not an entry.
+    const [before] = await tx<{ archived: boolean }[]>`
+      SELECT archived_at IS NOT NULL AS archived FROM attachment WHERE id = ${attachmentId}::uuid
+    `;
+
+    let rows: { id: string; organization_id: string; filename: string; is_internal_only: boolean; archived_at: Date | null }[];
     try {
       rows = await tx<
-        { id: string; filename: string; is_internal_only: boolean; archived_at: Date | null }[]
+        { id: string; organization_id: string; filename: string; is_internal_only: boolean; archived_at: Date | null }[]
       >`
         UPDATE attachment SET
           filename         = coalesce(${body.filename ?? null}, filename),
@@ -78,7 +83,7 @@ export const PATCH = tenantRoute(
         WHERE id = ${attachmentId}::uuid
           AND (is_document OR node_id IS NOT NULL OR page_id IS NOT NULL)
           AND deleted_at IS NULL
-        RETURNING id, filename, is_internal_only, archived_at
+        RETURNING id, organization_id, filename, is_internal_only, archived_at
       `;
     } catch (cause) {
       throw translateConstraint(cause);
@@ -89,6 +94,15 @@ export const PATCH = tenantRoute(
     // documents the MSP keeps from them.
     const row = rows[0];
     if (!row) throw ApiError.notFound('no such document');
+
+    if (body.archived !== undefined && before?.archived !== body.archived) {
+      await tx`
+        SELECT helm.audit(
+          ${body.archived ? 'document.archived' : 'document.restored'}, 'attachment', ${row.id}::uuid,
+          'success'::audit_outcome, ${row.organization_id}::uuid, NULL::uuid, NULL::text,
+          ${tx.json({ filename: row.filename, is_internal_only: row.is_internal_only })}::jsonb)
+      `;
+    }
 
     return {
       document: {

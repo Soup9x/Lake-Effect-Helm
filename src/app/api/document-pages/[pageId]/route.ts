@@ -49,6 +49,7 @@ export const PATCH = tenantRoute(
       if (!result.success) throw ApiError.invalid('invalid document change', { issues: zodIssues(result.error) });
       return result.data;
     });
+    const before = body.archived === undefined ? null : await readPage(tx, pageId);
     try {
       if (!(await updatePage(tx, identity.actorId, pageId, body))) throw ApiError.notFound('no such document');
     } catch (error) {
@@ -57,7 +58,17 @@ export const PATCH = tenantRoute(
       if (code === '23505') throw ApiError.conflict('a document with that title already exists in that folder');
       throw error;
     }
-    return { page: await readPage(tx, pageId) };
+    const page = await readPage(tx, pageId);
+    if (page && before && before.archived !== page.archived) {
+      await tx`
+        SELECT helm.audit(
+          ${page.archived ? 'document_page.archived' : 'document_page.restored'},
+          'document_page', ${pageId}::uuid, 'success'::audit_outcome,
+          ${page.organizationId}::uuid, NULL::uuid, NULL::text,
+          ${tx.json({ title: page.title, is_internal_only: page.isInternalOnly })}::jsonb)
+      `;
+    }
+    return { page };
   },
   { permissions: ['asset:write'] },
 );

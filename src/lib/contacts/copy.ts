@@ -18,6 +18,7 @@
 import { withTenant } from '../db/client';
 import type { ActorRef } from '../secrets/service';
 import { ApiError } from '../api/errors';
+import { auditBulk, clientsOf } from '../bulk/audit';
 
 export interface ContactCopy {
   id: string;
@@ -69,11 +70,12 @@ export async function copyContacts(actor: ActorRef, ids: readonly string[]): Pro
       copies.push({ id: copy.id, sourceId: source.id, name: `${source.first_name} ${copy.last_name}` });
     }
 
-    await tx`
-      SELECT helm.audit('bulk.copy', 'contact', NULL::uuid, 'success'::audit_outcome,
-                        NULL::uuid, NULL::uuid, NULL::text,
-                        ${tx.json({ count: copies.length, copies: copies.map((c) => ({ id: c.id, sourceId: c.sourceId })) })}::jsonb)
-    `;
+    await auditBulk(tx, {
+      action: 'bulk.copy',
+      target: 'contact',
+      clients: await clientsOf(tx, 'contact', unique),
+      metadata: { count: copies.length, copies: copies.map((c) => ({ id: c.id, sourceId: c.sourceId })) },
+    });
     return copies;
   });
 }

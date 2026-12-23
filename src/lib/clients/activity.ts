@@ -153,7 +153,7 @@ export async function listClientActivity(
     SELECT event_uid, occurred_at, actor_label, action, outcome::text, reason
     FROM audit_log
     WHERE organization_id = ${organizationId}::uuid
-    ORDER BY occurred_at DESC
+    ORDER BY occurred_at DESC, chain_seq DESC
     LIMIT ${limit}
   `;
   return rows.map((row) => ({

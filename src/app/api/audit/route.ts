@@ -62,7 +62,7 @@ export const GET = tenantRoute(
         ${organizationId ? tx`AND organization_id = ${organizationId}::uuid` : tx``}
         ${action ? tx`AND action = ${action}` : tx``}
         ${since ? tx`AND occurred_at >= ${since}::timestamptz` : tx``}
-      ORDER BY occurred_at DESC
+      ORDER BY occurred_at DESC, chain_seq DESC
       LIMIT ${limit}
     `;
 

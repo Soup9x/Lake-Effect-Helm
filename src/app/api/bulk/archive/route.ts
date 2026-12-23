@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
-import { MAX_SELECTION, bulkSetArchived, auditEntity } from '@/lib/bulk/service';
+import { MAX_SELECTION, bulkSetArchived } from '@/lib/bulk/service';
+import { auditBulk, clientsOf } from '@/lib/bulk/audit';
 
 const schema = z.object({
   target: z.enum(['client', 'node', 'contact', 'document', 'site']),
@@ -38,16 +39,12 @@ export const POST = tenantRoute(
 
     const outcome = await bulkSetArchived(tx, body.target, body.ids, body.archived);
 
-    await tx`
-      SELECT helm.audit(
-        ${body.archived ? 'bulk.archive' : 'bulk.restore'},
-        ${auditEntity(body.target)},
-        NULL::uuid,
-        'success'::audit_outcome,
-        NULL::uuid, NULL::uuid, NULL::text,
-        ${tx.json({ count: outcome.affected.length, ids: outcome.affected })}::jsonb
-      )
-    `;
+    await auditBulk(tx, {
+      action: body.archived ? 'bulk.archive' : 'bulk.restore',
+      target: body.target,
+      clients: await clientsOf(tx, body.target, outcome.affected),
+      metadata: { count: outcome.affected.length, ids: outcome.affected },
+    });
 
     return { affected: outcome.affected.length, ids: outcome.affected };
   },

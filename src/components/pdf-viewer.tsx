@@ -10,7 +10,7 @@
  * phones would still not show one: Chrome on Android downloads a PDF in a frame
  * and iOS Safari shows only its first page. So this fetches the same bytes the
  * Download button does and draws them itself. The route is untouched, and
- * every view is one `document.downloaded` audit row, as a download always was.
+ * every view is one `document.viewed` audit row; Download is a `document.downloaded`.
  *
  * pdf.js (lib/ui/pdfjs-client.ts) parses the file in a Web Worker served from
  * /pdfjs/ (copied out of node_modules by scripts/copy-pdfjs.mjs). The page's

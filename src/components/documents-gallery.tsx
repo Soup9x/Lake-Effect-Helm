@@ -15,8 +15,8 @@
  * route — the one written documents already use for their inline images — only
  * once it scrolls into view, a few at a time, and scales it down in the browser
  * to a small copy kept for the rest of the visit. Opening the viewer reads the
- * full file once more. Each of those is one `document.downloaded` audit row,
- * exactly as if the person had clicked Download, because that is what it is.
+ * full file once more. A preview is one `document.previewed` audit row and an
+ * opened picture one `document.viewed`; only Download is `document.downloaded`.
  *
  * WHAT IT DOES NOT DO: select, tag, archive or move. Those are the list's, and
  * the list is one click away.
@@ -195,7 +195,7 @@ function loadThumbnail(id: string, pdf = false): Promise<string | null> {
   let pending = thumbnails.get(id);
   if (!pending) {
     pending = slot(async () => {
-      const response = await fetch(`/api/documents/${id}/download`, { credentials: 'same-origin' });
+      const response = await fetch(`/api/documents/${id}/download?for=preview`, { credentials: 'same-origin' });
       if (!response.ok) return null;
       const original = await response.blob();
       // A PDF's preview is its first page, drawn by pdf.js (the viewer's copy).
@@ -596,7 +596,7 @@ function PictureViewer({
               >
                 <img
                   key={source.id}
-                  src={full}
+                  src={`${full}?for=view`}
                   alt={source.name}
                   onLoad={() => setLoaded(source.id)}
                   className={cn(

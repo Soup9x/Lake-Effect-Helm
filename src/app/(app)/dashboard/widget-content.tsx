@@ -21,6 +21,7 @@ import { NetworkMapWidget } from '@/components/widgets/network-map';
 import { getNetworkMap } from '@/lib/workspace/network-map-data';
 import { HostDiskWidget } from '@/components/widgets/host-disk';
 import { readHostDisk } from '@/lib/system/disk';
+import { shownOutcome } from '@/lib/ui/audit-event';
 import {
   DeviceAttentionWidget, ExpiringDomainsWidget, ExpiringWarrantiesWidget,
   IntegrationHealthWidget, MyTasksWidget, NotificationsWidget,
@@ -130,15 +131,19 @@ async function load(key: WidgetKey, tx: Tx, ctx: WidgetContext): Promise<React.R
     }
 
     case 'audit_activity': {
-      const activity = await tx<ActivityRow[]>`
-        SELECT a.event_uid, a.occurred_at, a.actor_label, a.action, a.outcome::text,
+      const activity = await tx<(ActivityRow & { metadata: Record<string, unknown> | null })[]>`
+        SELECT a.event_uid, a.occurred_at, a.actor_label, a.action, a.outcome::text, a.metadata,
                o.name AS organization_name
         FROM audit_log a
         LEFT JOIN organization o ON o.id = a.organization_id
-        ORDER BY a.occurred_at DESC
+        ORDER BY a.occurred_at DESC, a.chain_seq DESC
         LIMIT 10
       `;
-      return <ActivityWidget activity={activity} />;
+      return (
+        <ActivityWidget
+          activity={activity.map(({ metadata, ...row }) => ({ ...row, outcome: shownOutcome({ ...row, metadata }) }))}
+        />
+      );
     }
 
     case 'client_health': {
