@@ -15,6 +15,8 @@ import { SentinelOneSettingsCard } from '@/components/sentinelone-settings';
 import { readSentinelOneSettings } from '@/lib/sentinelone/queries';
 import { M365SettingsCard } from '@/components/m365-settings';
 import { ProxmoxSettingsCard } from '@/components/proxmox-settings';
+import { NetBoxSettingsCard } from '@/components/netbox-settings';
+import { readNetBoxSettings } from '@/lib/netbox/queries';
 import { HomarrSettingsCard } from '@/components/homarr-settings';
 import { listBoardLinks, type BoardLinkRow } from '@/lib/homarr/board';
 import { WatchdogSettingsCard } from '@/components/watchdog-settings';
@@ -33,11 +35,11 @@ import { readTenantSummary } from '@/lib/tenant/queries';
 import { requestOrigin } from '@/lib/settings/origin';
 
 /**
- * Administration → Integrations: NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, the watchdog, UniFi, and
+ * Administration → Integrations: NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, NetBox, Homarr, the watchdog, UniFi, and
  * whether Helm checks domains and certificates itself.
  */
 /** The FoldCard ids on this page, in order, for Open all / Fold all. */
-const FOLD_IDS = ['ninjaone', 'action1', 'sentinelone', 'device-checkins', 'm365', 'proxmox', 'homarr', 'watchdog', 'unifi', 'address-lookup', 'domain-checks'];
+const FOLD_IDS = ['ninjaone', 'action1', 'sentinelone', 'device-checkins', 'm365', 'proxmox', 'netbox', 'homarr', 'watchdog', 'unifi', 'address-lookup', 'domain-checks'];
 
 export default async function IntegrationSettingsPage() {
   const identity = await getServerIdentity();
@@ -46,7 +48,7 @@ export default async function IntegrationSettingsPage() {
   const {
     tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, worker, proxmox, canManageNetwork, canManageRmm, canManageM365,
     canManageHypervisor, canCreateClients, internalOrganizationId, homarrLinks, watchdogTokens, placeLookup,
-    checkinSetting,
+    checkinSetting, netbox,
   } = await withTenant(actorOf(identity), async (tx, session) => {
     const [tenant, unifi, organizations, networkRows, externalChecks, ninja, m365, internal, proxmox, action1, sentinelone, m365Runs, worker] = await Promise.all([
       readTenantSummary(tx, identity.actorId),
@@ -76,6 +78,7 @@ export default async function IntegrationSettingsPage() {
     ]);
     const placeLookup = await readPlaceLookupSettings(tx);
     const checkinSetting = await readCheckinSetting(tx);
+    const netbox = await readNetBoxSettings(tx);
     // Board links are tenant:write's to see as well as to make; the function
     // refuses anybody else, so it is only asked for an administrator.
     const homarrLinks: BoardLinkRow[] = session.permissions.includes('tenant:write') ? await listBoardLinks(tx) : [];
@@ -83,7 +86,7 @@ export default async function IntegrationSettingsPage() {
     const watchdogTokens: WatchdogTokenRow[] = session.permissions.includes('tenant:write') ? await listWatchdogTokens(tx) : [];
     return {
       tenant, unifi, organizations, externalChecks, ninja, action1, sentinelone, m365, m365Runs, worker, proxmox, homarrLinks,
-      watchdogTokens, placeLookup, checkinSetting,
+      watchdogTokens, placeLookup, checkinSetting, netbox,
       canManageNetwork: networkRows[0]?.permitted ?? false,
       canManageRmm: session.permissions.includes('integration:rmm:manage'),
       canManageM365: session.permissions.includes('integration:m365:manage'),
@@ -97,7 +100,7 @@ export default async function IntegrationSettingsPage() {
     <>
       <PageHeader
         title="Integrations"
-        description="NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, Homarr, the watchdog, UniFi, address lookup, and domain and certificate checking."
+        description="NinjaOne, Action1, SentinelOne, Microsoft 365, Proxmox, NetBox, Homarr, the watchdog, UniFi, address lookup, and domain and certificate checking."
         trail={[{ label: 'Administration', href: '/settings' }]}
       />
       <PageBody>
@@ -139,6 +142,14 @@ export default async function IntegrationSettingsPage() {
           initial={proxmox}
           organizations={organizations}
           canManage={canManageHypervisor}
+          internalOrganizationId={internalOrganizationId}
+        />
+
+        <NetBoxSettingsCard
+          initial={netbox}
+          organizations={organizations}
+          canManage={canManageNetwork}
+          canCreateClients={canCreateClients}
           internalOrganizationId={internalOrganizationId}
         />
 
