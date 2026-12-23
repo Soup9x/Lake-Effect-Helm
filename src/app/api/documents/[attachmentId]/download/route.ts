@@ -2,7 +2,7 @@ import { z } from 'zod';
 import { serviceRoute } from '@/lib/api/handler';
 import { ApiError } from '@/lib/api/errors';
 import { getDocumentService } from '@/lib/services';
-import { DocumentError } from '@/lib/documents/service';
+import { DocumentError, type DocumentReadPurpose } from '@/lib/documents/service';
 import { safeContentType } from '@/lib/documents/limits';
 
 /**
@@ -34,9 +34,15 @@ import { safeContentType } from '@/lib/documents/limits';
  * that reads and decrypts the file — so a download that fails to open rolls the
  * event back rather than leaving a trail saying somebody received something
  * they did not.
+ *
+ * `?for=preview` and `?for=view` say Helm is drawing the file rather than
+ * handing it over, and the entry is named for that (1650). An image in a
+ * written document has a plain URL stored in its text, so the browser's own
+ * Sec-Fetch-Dest says it is being drawn. Neither changes what is checked, and
+ * the read is recorded whatever is claimed.
  */
 export const GET = serviceRoute(
-  async ({ params, actor }) => {
+  async ({ request, params, actor }) => {
     const parsed = z.guid().safeParse(params.attachmentId);
     if (!parsed.success) throw ApiError.invalid('invalid document id');
 
@@ -45,6 +51,7 @@ export const GET = serviceRoute(
       opened = await getDocumentService().download(
         actor,
         parsed.data,
+        purposeOf(request),
       );
     } catch (cause) {
       // helm.open_document() answers out of scope, internal-only to a client
@@ -75,6 +82,12 @@ export const GET = serviceRoute(
   },
   { permissions: ['asset:read'] },
 );
+
+function purposeOf(request: Request): DocumentReadPurpose {
+  const asked = new URL(request.url).searchParams.get('for');
+  if (asked === 'view' || asked === 'preview') return asked;
+  return request.headers.get('sec-fetch-dest') === 'image' ? 'view' : 'download';
+}
 
 /**
  * A Content-Disposition a filename cannot break out of.

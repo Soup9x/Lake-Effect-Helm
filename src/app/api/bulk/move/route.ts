@@ -2,6 +2,7 @@ import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import { MAX_SELECTION, bulkMoveDocuments } from '@/lib/bulk/service';
+import { auditBulk, clientsOf } from '@/lib/bulk/audit';
 
 const schema = z.object({
   /** Folders, uploaded files and written documents, in any mix. */
@@ -30,16 +31,12 @@ export const POST = tenantRoute(
 
     const outcome = await bulkMoveDocuments(tx, body.ids, body.folderId);
 
-    await tx`
-      SELECT helm.audit(
-        'bulk.move',
-        'document',
-        NULL::uuid,
-        'success'::audit_outcome,
-        NULL::uuid, NULL::uuid, NULL::text,
-        ${tx.json({ count: outcome.affected.length, ids: outcome.affected, folderId: body.folderId })}::jsonb
-      )
-    `;
+    await auditBulk(tx, {
+      action: 'bulk.move',
+      target: 'document',
+      clients: await clientsOf(tx, 'document', outcome.affected),
+      metadata: { count: outcome.affected.length, ids: outcome.affected, folderId: body.folderId },
+    });
 
     return { affected: outcome.affected.length, ids: outcome.affected };
   },

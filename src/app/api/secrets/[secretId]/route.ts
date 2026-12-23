@@ -60,6 +60,7 @@ const patchSchema = z
 interface SecretRow {
   id: string;
   label: string;
+  organization_id: string | null;
   node_id: string | null;
 }
 
@@ -82,7 +83,7 @@ export const PATCH = tenantRoute(
     // rather than fall through to an UPDATE that matches nothing and reports
     // "no such credential" for a different reason.
     const [existing] = await tx<SecretRow[]>`
-      SELECT s.id, s.label, c.id AS node_id
+      SELECT s.id, s.label, s.organization_id, c.id AS node_id
       FROM secret s
       LEFT JOIN credential c ON c.secret_id = s.id
       WHERE s.id = ${secretId.data}::uuid AND s.deleted_at IS NULL
@@ -195,7 +196,7 @@ export const PATCH = tenantRoute(
     await tx`
       SELECT helm.audit(
         'secret.updated', 'secret', ${secretId.data}::uuid, 'success'::audit_outcome,
-        NULL, ${existing.node_id}::uuid, NULL,
+        ${existing.organization_id}::uuid, ${existing.node_id}::uuid, NULL,
         ${tx.json({ fields: Object.keys(body).sort() })}::jsonb)
     `;
 

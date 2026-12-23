@@ -10,6 +10,7 @@ import {
 } from '@/components/ui/table';
 import { formatDate, formatDateTime, humanise, relativeDays } from '@/lib/ui/format';
 import { syncLabel, syncState, syncTone, type SyncMapping } from '@/lib/ui/sync-health';
+import { outcomeTone } from '@/lib/ui/audit-event';
 import type { FavoriteClient, RecentItem } from '@/lib/workspace/queries';
 
 /**
@@ -177,7 +178,7 @@ export function ActivityWidget({ activity }: { activity: ActivityRow[] }) {
                 {/* Denials are the rows worth reading. An audit feed where a
                     refusal looks like a success is a feed nobody reads. */}
                 {row.outcome !== 'success' && (
-                  <Badge tone={row.outcome === 'denied' ? 'warning' : 'danger'} className="ml-1.5">
+                  <Badge tone={outcomeTone(row.outcome)} className="ml-1.5">
                     {row.outcome}
                   </Badge>
                 )}

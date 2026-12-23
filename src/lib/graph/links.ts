@@ -156,7 +156,8 @@ export class LinkEngine {
       await tx`
         SELECT helm.audit(
           'asset.linked', 'asset_link', ${inserted.id}::uuid, 'success',
-          NULL, ${canonical.sourceNodeId}::uuid, NULL,
+          (SELECT organization_id FROM asset_node WHERE id = ${canonical.sourceNodeId}::uuid),
+          ${canonical.sourceNodeId}::uuid, NULL,
           ${tx.json({
             relation: canonical.relation,
             target_node_id: canonical.targetNodeId,
@@ -218,7 +219,8 @@ export class LinkEngine {
       await tx`
         SELECT helm.audit(
           'asset.unlinked', 'asset_link', ${row.id}::uuid, 'success',
-          NULL, ${canonical.sourceNodeId}::uuid, NULL,
+          (SELECT organization_id FROM asset_node WHERE id = ${canonical.sourceNodeId}::uuid),
+          ${canonical.sourceNodeId}::uuid, NULL,
           ${tx.json({ relation: canonical.relation, target_node_id: canonical.targetNodeId })}::jsonb
         )
       `;

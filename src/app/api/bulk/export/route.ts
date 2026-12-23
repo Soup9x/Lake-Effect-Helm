@@ -2,8 +2,9 @@ import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
 import {
-  MAX_SELECTION, auditEntity, resolveClients, resolveContacts, resolveDocuments, resolveNodes, resolveSites,
+  MAX_SELECTION, resolveClients, resolveContacts, resolveDocuments, resolveNodes, resolveSites,
 } from '@/lib/bulk/service';
+import { auditBulk } from '@/lib/bulk/audit';
 import { getExportService } from '@/lib/exports/service';
 
 const schema = z.object({
@@ -101,16 +102,13 @@ export const POST = tenantRoute(
       jobs.push({ organizationId, exportJobId: job.exportJobId });
     }
 
-    await tx`
-      SELECT helm.audit(
-        'bulk.export',
-        ${auditEntity(body.target)},
-        NULL::uuid,
-        'success'::audit_outcome,
-        NULL::uuid, NULL::uuid, ${body.reason},
-        ${tx.json({ selected: body.ids.length, jobs: jobs.length })}::jsonb
-      )
-    `;
+    await auditBulk(tx, {
+      action: 'bulk.export',
+      target: body.target,
+      clients: [...byClient.keys()],
+      reason: body.reason,
+      metadata: { selected: body.ids.length, jobs: jobs.length },
+    });
 
     return { jobs, clients: jobs.length };
   },

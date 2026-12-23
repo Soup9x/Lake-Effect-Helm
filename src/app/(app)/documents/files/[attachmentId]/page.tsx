@@ -78,7 +78,7 @@ export default async function FileViewRoute({ params }: { params: Promise<{ atta
     <ClientFrame organizationId={org} active={file.node_id ? undefined : 'documents'}>
       <PageHeader title={file.filename} description={formatBytes(Number(file.byte_size))} trail={trail} />
       {isPdf(file.content_type, file.filename) ? (
-        <PdfViewer src={download} filename={file.filename} downloadHref={download} />
+        <PdfViewer src={`${download}?for=view`} filename={file.filename} downloadHref={download} />
       ) : (
         <div className="px-6 py-10 text-sm text-ink-muted">
           Helm can only show PDFs here.{' '}

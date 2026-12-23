@@ -5,10 +5,11 @@ import { actorOf, getServerIdentity } from '@/lib/auth/server-identity';
 import { EmptyState, PageBody, PageHeader } from '@/components/app-shell';
 import { AdminNav } from '@/components/admin-nav';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import { Badge, type BadgeTone } from '@/components/ui/badge';
+import { Badge } from '@/components/ui/badge';
 import { isFieldUserAgent } from '@/lib/auth/field-session';
 import { Table, TableBody, TableCell, TableHead, TableHeader, TableRow } from '@/components/ui/table';
 import { formatDateTime } from '@/lib/ui/format';
+import { auditDetail, outcomeTone, shownOutcome } from '@/lib/ui/audit-event';
 import { cn } from '@/lib/ui/cn';
 
 interface AuditRow {
@@ -23,6 +24,8 @@ interface AuditRow {
   entity_id: string | null;
   organization_name: string | null;
   reason: string | null;
+  metadata: Record<string, unknown> | null;
+  connection_name: string | null;
   ip: string | null;
   user_agent: string | null;
   chain_seq: string;
@@ -35,15 +38,13 @@ interface ChainRow {
   anchor_ref: string | null;
 }
 
-function outcomeTone(outcome: string): BadgeTone {
-  return outcome === 'denied' ? 'warning' : outcome === 'error' ? 'danger' : 'ok';
-}
-
 const FILTERS = [
   ['', 'All'],
   ['secret.', 'Secrets'],
   ['export.', 'Exports'],
   ['key.', 'Keys'],
+  ['document.', 'Files'],
+  ['membership.', 'People'],
   ['integration.', 'Integrations'],
 ] as const;
 
@@ -70,11 +71,17 @@ export default async function AuditPage({
       tx<AuditRow[]>`
         SELECT a.event_uid, a.occurred_at, a.actor_label, a.actor_type::text, a.actor_role_key,
                a.action, a.outcome::text, a.entity_type, a.entity_id,
-               o.name AS organization_name, a.reason, host(a.ip) AS ip, a.user_agent, a.chain_seq
+               o.name AS organization_name, a.reason, a.metadata,
+               c.display_name AS connection_name, host(a.ip) AS ip, a.user_agent, a.chain_seq
         FROM audit_log a
-        LEFT JOIN organization o ON o.id = a.organization_id
+        -- Links and credential edits named only their entry until 1650, so the
+        -- client of an older one is read from there.
+        LEFT JOIN asset_node n ON a.organization_id IS NULL AND n.id = a.node_id
+        LEFT JOIN organization o ON o.id = coalesce(a.organization_id, n.organization_id)
+        LEFT JOIN integration_connection c
+          ON a.entity_type = 'integration_connection' AND c.id = a.entity_id
         ${prefix ? tx`WHERE a.action LIKE ${`${prefix}%`}` : tx``}
-        ORDER BY a.occurred_at DESC
+        ORDER BY a.occurred_at DESC, a.chain_seq DESC
         LIMIT 200
       `,
       tx<ChainRow[]>`
@@ -90,7 +97,7 @@ export default async function AuditPage({
     <>
       <PageHeader
         title="Audit"
-        description="Every secret read, export, key operation and integration run, in a tamper-evident chain."
+        description="Every secret read, file opened, export, access change and integration run, in a tamper-evident chain."
       />
       <PageBody>
         <AdminNav />
@@ -175,7 +182,15 @@ export default async function AuditPage({
                   </TableRow>
                 </TableHeader>
                 <TableBody>
-                  {events.map((event) => (
+                  {events.map((event) => {
+                    const outcome = shownOutcome(event);
+                    const detail = auditDetail({
+                      action: event.action,
+                      outcome: event.outcome,
+                      metadata: event.metadata,
+                      connectionName: event.connection_name,
+                    });
+                    return (
                     <TableRow key={event.event_uid}>
                       <TableCell className="whitespace-nowrap text-xs text-ink-muted">
                         {formatDateTime(event.occurred_at)}
@@ -190,6 +205,11 @@ export default async function AuditPage({
                       </TableCell>
                       <TableCell>
                         <span className="font-mono text-xs text-ink">{event.action}</span>
+                        {detail && (
+                          <div className="max-w-md truncate text-xs text-ink-muted" title={detail}>
+                            {detail}
+                          </div>
+                        )}
                         {event.reason && (
                           <div className="max-w-md truncate text-xs text-ink-faint" title={event.reason}>
                             {event.reason}
@@ -200,13 +220,14 @@ export default async function AuditPage({
                         {event.organization_name ?? '—'}
                       </TableCell>
                       <TableCell>
-                        <Badge tone={outcomeTone(event.outcome)}>{event.outcome}</Badge>
+                        <Badge tone={outcomeTone(outcome)}>{outcome}</Badge>
                       </TableCell>
                       <TableCell className="tabular-nums text-xs text-ink-faint">
                         {event.chain_seq}
                       </TableCell>
                     </TableRow>
-                  ))}
+                    );
+                  })}
                 </TableBody>
               </Table>
             )}

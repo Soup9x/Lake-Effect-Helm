@@ -64,6 +64,9 @@ export interface OpenedDocument {
   readonly auditEventUid: string;
 }
 
+/** What a stored file is being read for, which names its audit entry (1650). */
+export type DocumentReadPurpose = 'download' | 'view' | 'preview';
+
 interface DocumentServiceDeps {
   readonly dekCache: DekCache;
   readonly storage?: ExportStorage;
@@ -221,7 +224,11 @@ export class DocumentService {
    * and a denied attempt on a client's files would leave no trace at all. So
    * the throw happens after the commit.
    */
-  async download(actor: ActorRef, attachmentId: string): Promise<OpenedDocument> {
+  async download(
+    actor: ActorRef,
+    attachmentId: string,
+    purpose: DocumentReadPurpose = 'download',
+  ): Promise<OpenedDocument> {
     const result = await withTenant(actor, async (tx) => {
       const [row] = await tx<
         {
@@ -237,7 +244,7 @@ export class DocumentService {
       >`
         SELECT ok, attachment_id, filename, content_type, storage_key,
                data_key_id, encryption_nonce, audit_event_uid
-        FROM helm.open_document(${attachmentId}::uuid)
+        FROM helm.open_document(${attachmentId}::uuid, ${purpose})
       `;
       // A refusal comes back as a row with ok = false and an audit event id,
       // rather than as an exception — see helm.open_document(). Out of scope,

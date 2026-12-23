@@ -1,7 +1,8 @@
 import { z } from 'zod';
 import { readJson, tenantRoute } from '@/lib/api/handler';
 import { ApiError, zodIssues } from '@/lib/api/errors';
-import { MAX_SELECTION, auditEntity, bulkSetLocation } from '@/lib/bulk/service';
+import { MAX_SELECTION, bulkSetLocation } from '@/lib/bulk/service';
+import { auditBulk, clientsOf } from '@/lib/bulk/audit';
 
 const schema = z.object({
   /** A client's entries (configurations, credentials, …) or its contacts. */
@@ -30,16 +31,12 @@ export const POST = tenantRoute(
 
     const outcome = await bulkSetLocation(tx, body.target, body.ids, body.siteId, identity.actorId);
 
-    await tx`
-      SELECT helm.audit(
-        'bulk.set_location',
-        ${auditEntity(body.target)},
-        NULL::uuid,
-        'success'::audit_outcome,
-        NULL::uuid, NULL::uuid, NULL::text,
-        ${tx.json({ count: outcome.affected.length, siteId: body.siteId, ids: outcome.affected })}::jsonb
-      )
-    `;
+    await auditBulk(tx, {
+      action: 'bulk.set_location',
+      target: body.target,
+      clients: await clientsOf(tx, body.target, outcome.affected),
+      metadata: { count: outcome.affected.length, siteId: body.siteId, ids: outcome.affected },
+    });
 
     return { affected: outcome.affected.length, ids: outcome.affected };
   },
