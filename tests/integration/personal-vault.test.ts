@@ -11,11 +11,14 @@
  *   CODES         a one-time code is generated server-side and verifies.
  *   ROTATION      a data key cannot be retired while an entry is sealed under
  *                 it; re-encrypting the vault moves it, and it still opens.
+ *   EXPORT        the owner's whole vault, only after the password, never to a
+ *                 token, with one audit row that names nothing.
  *   LEAVING       removing the person from the tenant removes their vault.
  */
 import { NextRequest } from 'next/server';
-import { afterAll, beforeAll, describe, expect, it } from 'vitest';
+import { afterAll, beforeAll, describe, expect, it, vi } from 'vitest';
 import { useSessionResolver, type SessionUser } from '../../src/lib/auth/session';
+import { setLocalPassword } from '../../src/lib/auth/local';
 import { resetServices, setKekProvider } from '../../src/lib/services';
 import { withTenant } from '../../src/lib/db/client';
 import { base32Decode, base32Encode, verifyTotp } from '../../src/lib/crypto/totp';
@@ -27,7 +30,14 @@ import { DELETE as deleteEntry, PATCH as patchEntry } from '../../src/app/api/pe
 import { POST as reveal } from '../../src/app/api/personal/vault/[entryId]/reveal/route';
 import { POST as code } from '../../src/app/api/personal/vault/[entryId]/code/route';
 import { POST as importEntry } from '../../src/app/api/personal/vault/import/route';
+import { POST as exportVault } from '../../src/app/api/personal/vault/export/route';
+import { parseVaultImport } from '../../src/lib/personal/import';
 import { listVault as listVaultLib, reEncryptPersonalVault } from '../../src/lib/personal/vault';
+
+vi.mock('next/headers', () => ({
+  cookies: async () => ({ get: () => undefined }),
+  headers: async () => new Headers(),
+}));
 
 let h: Harness;
 let currentUser: SessionUser | null = null;
@@ -225,5 +235,59 @@ describe('importing an export', () => {
     const refused = await importEntry(importReq([{ name: 'ok', password: 'x' }, { name: '', password: 'y' }]));
     expect(refused.status).toBe(400);
     expect((await json<{ entries: Entry[] }>(await listVault(req('GET')))).entries).toHaveLength(before);
+  });
+});
+
+describe('exporting the vault', () => {
+  const HELM_PASSWORD = 'seven lighthouse keepers';
+  const audits = () => su((sql) => sql<{ metadata: Record<string, unknown> }[]>`
+    SELECT metadata FROM audit_log WHERE action = 'personal_vault.exported' ORDER BY occurred_at`);
+
+  beforeAll(async () => {
+    await setLocalPassword({
+      userId: ADMIN.id, password: HELM_PASSWORD, context: { email: ADMIN.email, name: ADMIN.email },
+      reason: 'test setup', connection: 'auth',
+    });
+    // Somebody else's entry, which must not be in the file.
+    await su((sql) => sql`
+      INSERT INTO personal_credential (tenant_id, owner_user_id, name)
+      SELECT tenant_id, user_id, 'Not yours' FROM membership
+      WHERE tenant_id = ${IDS.tenant1}::uuid AND user_id <> ${IDS.admin1}::uuid LIMIT 1`);
+  });
+
+  it('hands over nothing, and records nothing, without the right password', async () => {
+    currentUser = ADMIN;
+    expect((await exportVault(req('POST', { format: 'json' }))).status).toBe(400);
+    const wrong = await exportVault(req('POST', { format: 'json', password: 'not it' }));
+    expect(wrong.status).toBe(401);
+    expect(await wrong.text()).not.toContain('imported-pw');
+    expect(await audits()).toHaveLength(0);
+  });
+
+  it('is the owner’s entries, opened, as a file their importer reads', async () => {
+    currentUser = ADMIN;
+    for (const format of ['json', 'csv'] as const) {
+      const response = await exportVault(req('POST', { format, password: HELM_PASSWORD }));
+      expect(response.status, await response.clone().text()).toBe(200);
+      expect(response.headers.get('content-disposition')).toMatch(new RegExp(`^attachment; filename="helm-my-passwords-.*\\.${format}"$`));
+      expect(response.headers.get('cache-control')).toContain('no-store');
+      const { entries } = parseVaultImport(await response.text());
+      expect(entries.map((e) => e.name)).toEqual(['Imported bank', 'Steam']);
+      expect(entries[0]).toMatchObject({ username: 'me', url: 'https://bank.example', password: 'imported-pw-1', totp: RFC_SEED });
+      expect(entries[1]).toMatchObject({ password: 'imported-pw-2', totp: null });
+    }
+    const rows = await audits();
+    expect(rows.map((r) => r.metadata)).toEqual([
+      expect.objectContaining({ format: 'json', entries: 2, oneTimeCodes: 1 }),
+      expect.objectContaining({ format: 'csv', entries: 2, oneTimeCodes: 1 }),
+    ]);
+    expect(JSON.stringify(rows)).not.toContain('Imported bank');
+  });
+
+  it('leaves the one-time code seeds out when asked', async () => {
+    currentUser = ADMIN;
+    const text = await (await exportVault(req('POST', { format: 'json', password: HELM_PASSWORD, includeTotp: false }))).text();
+    expect(text).toContain('imported-pw-1');
+    expect(text).not.toContain(RFC_SEED);
   });
 });

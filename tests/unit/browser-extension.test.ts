@@ -142,6 +142,7 @@ describe('the routes an extension token reaches (1200)', () => {
     expect(extensionMayCall('GET', `/api/secrets/${id}/reveal`)).toBe(false);
     expect(extensionMayCall('POST', `/api/secrets/${id}/reveal/extra`)).toBe(false);
     expect(extensionMayCall('POST', '/api/extension/installs')).toBe(false);
+    expect(extensionMayCall('POST', '/api/personal/vault/export')).toBe(false);
     expect(extensionMayCall('POST', `/api/personal/vault/${id}/reveal/../../x`)).toBe(false);
   });
 });

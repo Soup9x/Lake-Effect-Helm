@@ -40,6 +40,7 @@ describe('fieldMayCall', () => {
       ['PATCH', '/api/tenant/field-view'],
       ['PUT', '/api/tenant/field-view'],
       ['POST', '/api/auth/session-policy/end-sessions'],
+      ['POST', '/api/personal/vault/export'],
     ] as const) {
       expect(fieldMayCall(method, path), `${method} ${path}`).toBe(false);
     }
