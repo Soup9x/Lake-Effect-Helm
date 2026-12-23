@@ -276,7 +276,7 @@ export function NetBoxSettingsCard({
     setFeedback(null);
     setRemedy(null);
     try {
-      const result = await apiFetch<NetBoxSettings & { tested?: { version: string; tenants: number; sites: number } }>(
+      const result = await apiFetch<NetBoxSettings & { tested?: { version: string; tenants: number; sites: number; notReadable: string[] } }>(
         '/api/integrations/netbox', {
           method: 'PUT',
           json: {
@@ -299,7 +299,7 @@ export function NetBoxSettingsCard({
       setFeedback({
         ok: true,
         message: tested
-          ? `Saved. NetBox ${tested.version} answered with ${tested.tenants} ${tested.tenants === 1 ? 'tenant' : 'tenants'} and ${tested.sites} ${tested.sites === 1 ? 'site' : 'sites'}. Choose a client for each tenant below.`
+          ? `Saved. NetBox ${tested.version} answered with ${tested.tenants} ${tested.tenants === 1 ? 'tenant' : 'tenants'} and ${tested.sites} ${tested.sites === 1 ? 'site' : 'sites'}. Choose a client for each tenant below.${tested.notReadable.length > 0 ? ` This token can’t read ${tested.notReadable.join(', ')}: give its user permission to view them in NetBox to import those too.` : ''}`
           : 'Saved.',
       });
       router.refresh();
@@ -397,7 +397,7 @@ export function NetBoxSettingsCard({
   }));
 
   const status = connection ? STATUS[connection.status] ?? { label: connection.status, tone: 'neutral' as BadgeTone } : null;
-  const linked = connection ? `${connection.networkCount} ${connection.networkCount === 1 ? 'network' : 'networks'} linked` : '';
+  const linked = connection ? `${connection.networkCount} ${connection.networkCount === 1 ? 'network' : 'networks'}${connection.circuitCount > 0 ? ` and ${connection.circuitCount} ${connection.circuitCount === 1 ? 'circuit' : 'circuits'}` : ''} linked` : '';
   const synced = connection?.lastSuccessAt ? `last synced ${formatDateTime(connection.lastSuccessAt)}` : 'not synced yet';
 
   return (
@@ -411,10 +411,11 @@ export function NetBoxSettingsCard({
       <div className="max-w-3xl space-y-1 text-sm">
         <p className="text-ink-muted">
           Imports the prefixes and VLANs in NetBox as networks of the client you choose for each NetBox
-          tenant, at the location you choose for each site, and keeps them current. A network already
-          documented with the same subnet is linked rather than doubled. Notes, gateways, DHCP and DNS
-          are yours, and so is any field somebody edits here. Helm only reads: nothing is written to
-          NetBox, and a network deleted there is marked here, not removed.
+          tenant, at the location you choose for each site, and lists the IP addresses in each. Circuits
+          become the client&rsquo;s ISP circuits, and their providers its vendors. What is already
+          documented is linked rather than doubled. Notes, gateways, DHCP and DNS are yours, and so is
+          any field somebody edits here. Helm only reads: nothing is written to NetBox, and what is
+          deleted there is marked here, not removed.
         </p>
         {connection && (
           <p className="text-ink-faint">
@@ -578,7 +579,7 @@ export function NetBoxSettingsCard({
           {settings.unassigned.count > 0 && (
             <div className="max-w-3xl rounded-md border border-warning/30 bg-warning/5 px-3 py-2 text-sm text-ink">
               <p>
-                {settings.unassigned.count} {settings.unassigned.count === 1 ? 'prefix or VLAN has' : 'prefixes and VLANs have'} no
+                {settings.unassigned.count} {settings.unassigned.count === 1 ? 'thing has' : 'things have'} no
                 tenant in NetBox, and no site with one, so Helm can&rsquo;t tell which client to import to.
                 Set a tenant there and the next sync imports it.
               </p>

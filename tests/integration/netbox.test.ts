@@ -1,5 +1,5 @@
 /**
- * NetBox sync (1630), through the real routes, the real worker and a stub
+ * NetBox sync (1630, 1640), through the real routes, the real worker and a stub
  * NetBox serving a self-signed certificate over real TLS.
  *
  *   AUTHORITY     integration:network:manage, and nothing less.
@@ -24,8 +24,9 @@ import { PUT as putTenants } from '../../src/app/api/integrations/netbox/tenants
 import { PUT as putSites } from '../../src/app/api/integrations/netbox/sites/route';
 import { POST as syncNow } from '../../src/app/api/integrations/netbox/sync/route';
 import { POST as postCertificate } from '../../src/app/api/integrations/netbox/certificate/route';
+import { withTenant } from '../../src/lib/db/client';
 import { netBoxSyncJob } from '../../src/workers/netbox-sync';
-import type { NetBoxSettings } from '../../src/lib/netbox/queries';
+import { readNetBoxAddresses, type NetBoxAddressList, type NetBoxSettings } from '../../src/lib/netbox/queries';
 import type { JobContext, JobLogger } from '../../src/workers/runtime';
 import { FakeNetBox } from '../support/fake-netbox';
 
@@ -41,6 +42,10 @@ const ACME = { id: 1, name: 'NB Acme' };
 const GLOBEX = { id: 2, name: 'NB Globex' };
 const PREFIXES = '/api/ipam/prefixes/';
 const VLANS = '/api/ipam/vlans/';
+const ADDRESSES = '/api/ipam/ip-addresses/';
+const RANGES = '/api/ipam/ip-ranges/';
+const CIRCUITS = '/api/circuits/circuits/';
+const PROVIDERS = '/api/circuits/providers/';
 
 const req = (method: string, path: string, payload?: unknown) =>
   new NextRequest(new Request(`https://helm.test${path}`, {
@@ -118,6 +123,47 @@ const networks = () => su((sql) => sql<Net[]>`
   LEFT JOIN site s ON s.id = n.site_id
   WHERE ei.external_type LIKE 'netbox\\_%' ORDER BY ei.external_type, ei.external_id`);
 
+const ACTIVE = { value: 'active', label: 'Active' };
+function stockAddresses() {
+  nb.lists.set(ADDRESSES, [
+    { id: 1, address: '172.30.10.5/24', tenant: ACME, status: ACTIVE, dns_name: 'srv1.nb.test', description: 'File server',
+      assigned_object: { id: 1, name: 'eth0', device: { id: 1, name: 'srv1' } } },
+    { id: 2, address: '172.30.10.6/24', tenant: GLOBEX, status: { value: 'reserved', label: 'Reserved' } },
+    // Another VRF, and another network.
+    { id: 3, address: '172.30.10.7/24', vrf: { id: 9, name: 'lab' }, status: ACTIVE },
+    { id: 4, address: '172.31.0.9/24', status: ACTIVE },
+  ]);
+  nb.lists.set(RANGES, [{ id: 1, start_address: '172.30.10.100/24', end_address: '172.30.10.199/24', status: ACTIVE, role: { id: 1, name: 'DHCP' } }]);
+}
+const circuit = (over: Record<string, unknown> = {}) => ({
+  id: 1, cid: 'NB-100', provider: { id: 5, name: 'NB Fiber Co' }, provider_account: { id: 1, name: 'Main', account: 'A-77' },
+  type: { id: 1, name: 'Internet' }, status: ACTIVE, tenant: ACME, install_date: '2025-02-01', termination_date: null,
+  commit_rate: 500000, description: '', termination_z: null,
+  termination_a: { id: 1, termination_type: 'dcim.site', termination_id: 10, port_speed: 1000000, upstream_speed: 50000 }, ...over,
+});
+function stockCircuits(...circuits: ReturnType<typeof circuit>[]) {
+  nb.lists.set(PROVIDERS, [{ id: 5, name: 'NB Fiber Co', description: 'Call the NOC' }]);
+  nb.lists.set(CIRCUITS, circuits.length > 0 ? circuits : [circuit()]);
+}
+
+const addressesOf = (nbPrefixId: string) => su(async (sql) => {
+  const [i] = await sql<{ id: string; prefix: string }[]>`
+    SELECT id, profile ->> 'prefix' AS prefix FROM external_identity WHERE external_type = 'netbox_prefix' AND external_id = ${nbPrefixId}`;
+  return readNetBoxAddresses(sql as never, i!.id, i!.prefix) as Promise<NetBoxAddressList>;
+});
+
+interface Line {
+  id: string; name: string; organization_id: string; site: string | null; circuit_id: string; service_type: string | null;
+  account_number: string | null; download_mbps: number | null; upload_mbps: number | null; support_phone: string | null;
+  vendor: string | null; vendor_org: string | null; profile: Record<string, unknown>;
+}
+const circuits = () => su((sql) => sql<Line[]>`
+  SELECT n.id, n.name, n.organization_id, s.name AS site, i.circuit_id, i.service_type, i.account_number,
+         i.download_mbps, i.upload_mbps, i.support_phone, v.name AS vendor, v.organization_id AS vendor_org, ei.profile
+  FROM external_identity ei JOIN asset_node n ON n.id = ei.node_id JOIN isp_circuit i ON i.id = n.id
+  LEFT JOIN site s ON s.id = n.site_id LEFT JOIN asset_node v ON v.id = i.vendor_id
+  WHERE ei.external_type = 'netbox_circuit' ORDER BY ei.external_id`);
+
 async function handMade(name: string, cidr: string | null, vlanId: number | null = null): Promise<string> {
   return su(async (sql) => {
     const [n] = await sql<{ id: string }[]>`
@@ -178,7 +224,7 @@ describe('connecting', () => {
     const raw = await response.text();
     expect(raw).not.toContain('zjebxBPz');
     const saved = JSON.parse(raw) as NetBoxSettings & { tested: unknown };
-    expect(saved.tested).toEqual({ version: '4.7.8', tenants: 2, sites: 2 });
+    expect(saved.tested).toEqual({ version: '4.7.8', tenants: 2, sites: 2, notReadable: [] });
     expect(saved.tenants.map((t) => [t.name, t.groupName, t.organizationId, t.excludedAt]))
       .toEqual([['NB Acme', 'Clients', null, null], ['NB Globex', null, null, null]]);
     // No tenant is mapped, so there is no client to offer locations of.
@@ -345,6 +391,132 @@ describe('what people wrote', () => {
     const after = await networks();
     expect(after).toHaveLength(2);
     expect(after.find((n) => n.external_id === '5')).toMatchObject({ id: guest.id, cidr: '172.30.20.0/24' });
+  });
+});
+
+describe('addresses', () => {
+  it('are listed on their network, with how full it is', async () => {
+    await connect();
+    stockAddresses();
+    await runSync();
+    const list = await addressesOf('1');
+    expect(list.rows).toEqual([
+      { id: '1', first: '172.30.10.5', last: null, status: 'Active', role: null, dnsName: 'srv1.nb.test',
+        assignedTo: 'srv1 · eth0', description: 'File server', otherTenant: null },
+      { id: '2', first: '172.30.10.6', last: null, status: 'Reserved', role: null, dnsName: null,
+        assignedTo: null, description: null, otherTenant: 'NB Globex' },
+      { id: '1', first: '172.30.10.100', last: '172.30.10.199', status: 'Active', role: 'DHCP', dnsName: null,
+        assignedTo: null, description: null, otherTenant: null },
+    ]);
+    expect(list.usage).toEqual({ usable: 254, used: 2, inRanges: 100, free: 152 });
+  });
+
+  it('follow NetBox, and stay when it may not be asked', async () => {
+    await connect();
+    stockAddresses();
+    await runSync();
+    nb.lists.get(ADDRESSES)!.shift();
+    nb.lists.get(ADDRESSES)![0]!.description = 'Printer';
+    await runSync();
+    expect((await addressesOf('1')).rows.map((r) => [r.first, r.description])).toEqual([['172.30.10.6', 'Printer'], ['172.30.10.100', null]]);
+
+    nb.lists.set(ADDRESSES, []);
+    nb.refuse.add(RANGES);
+    await runSync();
+    expect((await addressesOf('1')).rows).toHaveLength(2);
+    expect((await settings()).runs[0]).toMatchObject({ status: 'partial', error: expect.stringMatching(/may not read IP ranges, so/) });
+  });
+
+  it('are the MSP\'s own people\'s to read, and go with the link', async () => {
+    await connect();
+    stockAddresses();
+    await runSync();
+    const seen = (user: string) => withTenant({ tenantId: IDS.tenant1, actorId: user, actorType: 'user' },
+      async (tx) => (await tx`SELECT 1 FROM netbox_address`).length);
+    expect(await seen(IDS.admin1)).toBe(3);
+    expect(await seen(IDS.acmeAdmin)).toBe(0);
+    const ids = (await networks()).map((n) => n.id);
+    asAdmin();
+    await disconnect(req('DELETE', '/x'));
+    expect(await seen(IDS.admin1)).toBe(0);
+    await su((sql) => sql`DELETE FROM asset_node WHERE id = ANY(${ids})`);
+  });
+});
+
+describe('circuits', () => {
+  it('become the client\'s ISP circuit, at their location, with the provider as their vendor', async () => {
+    await connect();
+    stockCircuits();
+    await mapSite('10', 'new');
+    expect(await runSync()).toMatchObject({ created: 4, failed: 0 });
+    expect(await circuits()).toMatchObject([{
+      name: 'NB Fiber Co NB-100', organization_id: IDS.orgAcme, site: 'NB Head office', circuit_id: 'NB-100',
+      service_type: 'Internet', account_number: 'A-77', download_mbps: 1000, upload_mbps: 50, support_phone: null,
+      vendor: 'NB Fiber Co', vendor_org: IDS.orgAcme,
+      profile: { status: 'Active', committed: '500 Mbps', installed: '2025-02-01' },
+    }]);
+    expect((await settings()).connection).toMatchObject({ networkCount: 2, circuitCount: 1 });
+    expect(await runSync()).toMatchObject({ created: 0, updated: 0, unchanged: 4 });
+  });
+
+  it('give each client a vendor of its own', async () => {
+    await connect();
+    await mapTenant('2', IDS.orgGlobex);
+    stockCircuits(circuit(), circuit({ id: 2, cid: 'NB-200', tenant: GLOBEX, termination_a: null }));
+    await runSync();
+    expect((await circuits()).map((c) => [c.organization_id, c.vendor, c.vendor_org]))
+      .toEqual([[IDS.orgAcme, 'NB Fiber Co', IDS.orgAcme], [IDS.orgGlobex, 'NB Fiber Co', IDS.orgGlobex]]);
+  });
+
+  it('link what is already documented, and leave what people wrote', async () => {
+    await connect();
+    stockCircuits();
+    const [vendor, line] = await su(async (sql) => {
+      const add = async (type: string, name: string) => (await sql<{ id: string }[]>`
+        INSERT INTO asset_node (tenant_id, organization_id, node_type, name, status)
+        VALUES (${IDS.tenant1}, ${IDS.orgAcme}, ${type}::node_type, ${name}, 'active') RETURNING id`)[0]!.id;
+      const v = await add('vendor', 'nb fiber co');
+      await sql`INSERT INTO vendor (id, tenant_id) VALUES (${v}, ${IDS.tenant1})`;
+      const c = await add('isp_circuit', 'Hand fiber');
+      await sql`INSERT INTO isp_circuit (id, tenant_id, circuit_id, download_mbps, support_phone)
+                VALUES (${c}, ${IDS.tenant1}, 'nb-100', 940, '555-0100')`;
+      return [v, c];
+    });
+    expect(await runSync()).toMatchObject({ created: 2 });
+    expect(await circuits()).toMatchObject([{
+      id: line, name: 'Hand fiber', circuit_id: 'nb-100', download_mbps: 940, upload_mbps: 50, support_phone: '555-0100', vendor: 'nb fiber co',
+    }]);
+    const [linked] = await su((sql) => sql<{ node_id: string }[]>`SELECT node_id FROM external_identity WHERE external_type = 'netbox_provider'`);
+    expect(linked!.node_id).toBe(vendor);
+  });
+
+  it('are not made before or after they are in service, and a linked one is marked when gone', async () => {
+    await connect();
+    stockCircuits(circuit(), circuit({ id: 2, cid: 'NB-200', status: { value: 'planned', label: 'Planned' } }));
+    await runSync();
+    expect((await circuits()).map((c) => c.circuit_id)).toEqual(['NB-100']);
+
+    nb.lists.set(CIRCUITS, [circuit({ status: { value: 'decommissioned', label: 'Decommissioned' } })]);
+    await runSync();
+    expect((await circuits())[0]!.profile).toMatchObject({ status: 'Decommissioned' });
+
+    nb.lists.set(CIRCUITS, []);
+    nb.lists.set(PROVIDERS, []);
+    await runSync();
+    expect((await circuits())[0]!.profile.missingSince).toEqual(expect.any(String));
+    expect((await settings()).connection!.missingCount).toBe(2);
+  });
+
+  it('do not stop the networks when the token may not read them', async () => {
+    stock();
+    for (const path of [ADDRESSES, RANGES, CIRCUITS, PROVIDERS]) nb.refuse.add(path);
+    asAdmin();
+    const saved = await json<{ tested: { notReadable: string[] } }>(await save());
+    expect(saved.tested.notReadable).toEqual(['IP addresses', 'IP ranges', 'circuits', 'providers']);
+    await mapTenant('1', IDS.orgAcme);
+    expect(await runSync()).toMatchObject({ created: 2, failed: 0 });
+    const [run] = (await settings()).runs;
+    expect(run).toMatchObject({ status: 'partial', error: expect.stringMatching(/IP addresses, IP ranges, circuits or providers/) });
   });
 });
 

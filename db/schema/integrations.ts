@@ -7,7 +7,7 @@
  * exactly like a technician's.
  */
 import { bigint, boolean, index, integer, jsonb, pgTable, primaryKey, smallint, text, uniqueIndex, uuid } from 'drizzle-orm/pg-core';
-import { bytea, citext, textArray, tstz } from './_types';
+import { bytea, citext, inet, textArray, tstz } from './_types';
 import {
   integrationProvider, integrationStatus, syncDirection,
   emailDelivery, notificationTransport, smtpSecurity, syncRunStatus, taskReminderKind,
@@ -183,6 +183,24 @@ export const netboxSite = pgTable('netbox_site', {
 }, (t) => [
   primaryKey({ columns: [t.connectionId, t.nbSiteId] }),
   index('netbox_site_site_idx').on(t.siteId),
+]);
+
+/** The addresses and ranges NetBox has inside each linked prefix (1640), replaced by the sync. */
+export const netboxAddress = pgTable('netbox_address', {
+  tenantId: uuid('tenant_id').notNull(),
+  identityId: uuid('identity_id').notNull(),
+  kind: text('kind').notNull(),
+  nbId: text('nb_id').notNull(),
+  firstIp: inet('first_ip').notNull(),
+  lastIp: inet('last_ip'),
+  status: text('status'),
+  role: text('role'),
+  dnsName: text('dns_name'),
+  assignedTo: text('assigned_to'),
+  description: text('description'),
+  otherTenant: text('other_tenant'),
+}, (t) => [
+  primaryKey({ columns: [t.identityId, t.kind, t.nbId] }),
 ]);
 
 /**

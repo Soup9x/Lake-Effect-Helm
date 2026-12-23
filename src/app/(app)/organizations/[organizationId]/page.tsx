@@ -172,13 +172,17 @@ export default async function OrganizationPage({
     `;
 
     // The NetBox tenants that import here (1630), and how many of this client's
-    // networks the sync keeps. Tenant-wide actors only, by netbox_tenant's RLS.
-    const [netbox] = await tx<{ tenants: string; base_url: string; last_success_at: Date | null; networks: number }[]>`
+    // networks and circuits the sync keeps. Tenant-wide actors only, by netbox_tenant's RLS.
+    const [netbox] = await tx<{ tenants: string; base_url: string; last_success_at: Date | null; networks: number; circuits: number }[]>`
       SELECT string_agg(t.name, ', ' ORDER BY lower(t.name)) AS tenants, c.base_url, c.last_success_at,
              (SELECT count(*)::int FROM external_identity ei
               JOIN asset_node n ON n.id = ei.node_id
               WHERE ei.connection_id = c.id AND ei.external_type IN ('netbox_prefix', 'netbox_vlan')
-                AND n.organization_id = ${organizationId}::uuid) AS networks
+                AND n.organization_id = ${organizationId}::uuid) AS networks,
+             (SELECT count(*)::int FROM external_identity ei
+              JOIN asset_node n ON n.id = ei.node_id
+              WHERE ei.connection_id = c.id AND ei.external_type = 'netbox_circuit'
+                AND n.organization_id = ${organizationId}::uuid) AS circuits
       FROM netbox_tenant t
       JOIN integration_connection c ON c.id = t.connection_id
       WHERE t.organization_id = ${organizationId}::uuid
@@ -470,7 +474,8 @@ export default async function OrganizationPage({
               <Cloud className="size-3.5 text-ink-faint" aria-hidden />
               NetBox · {netbox.last_success_at ? `synced ${formatDateTime(netbox.last_success_at.toISOString())}` : 'not synced yet'}
             </span>
-            <span className="text-xs">{netbox.networks} {netbox.networks === 1 ? 'network' : 'networks'}</span>
+            <span className="text-xs">{netbox.networks} {netbox.networks === 1 ? 'network' : 'networks'}
+              {netbox.circuits > 0 && ` · ${netbox.circuits} ${netbox.circuits === 1 ? 'circuit' : 'circuits'}`}</span>
             <a href={netbox.base_url} target="_blank" rel="noopener noreferrer"
               className="inline-flex items-center gap-1 text-xs text-brand hover:underline">
               Open in NetBox <ExternalLink className="size-3" aria-hidden />
