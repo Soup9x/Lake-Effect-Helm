@@ -39,8 +39,12 @@ function Section({
         {label}
       </h2>
       {/* Scrolls rather than wraps: a section that becomes three rows pushes
-          the table off the screen, which is the thing people came for. */}
-      <div className="flex min-w-0 gap-2 overflow-x-auto pb-1">{children}</div>
+          the table off the screen, which is the thing people came for.
+          The scroll bar is see-through until the row is pointed at or tabbed
+          into. Its space stays reserved, so nothing jumps when it appears. */}
+      <div className="flex min-w-0 gap-2 overflow-x-auto pb-1 [scrollbar-color:transparent_transparent] focus-within:[scrollbar-color:auto] hover:[scrollbar-color:auto]">
+        {children}
+      </div>
     </section>
   );
 }
