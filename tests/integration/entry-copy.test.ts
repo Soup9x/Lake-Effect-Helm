@@ -378,6 +378,58 @@ describe('creating a network with its configuration', () => {
   });
 });
 
+describe('creating an ISP circuit with its details', () => {
+  it('stores the circuit id, speeds, static block, account and cost with it', async () => {
+    currentUser = ADMIN;
+    const response = await createAsset(req('POST', {
+      organizationId: IDS.orgAcme, nodeType: 'isp_circuit', name: 'Acme Fiber',
+      detail: {
+        circuit_id: 'CKT-1001', service_type: 'fiber', download_mbps: '500', upload_mbps: '250', is_primary: true,
+        static_ip_block: '203.0.113.8/29', gateway: '203.0.113.9', subnet_mask: '255.255.255.248', account_number: 'ACCT-42', support_phone: '555-0100',
+        contract_ends_at: '2028-03-31', monthly_cost: '99.95',
+      },
+    }));
+    expect(response.status, await response.clone().text()).toBe(200);
+    const { asset } = await json<{ asset: { id: string } }>(response);
+    const [row] = await su((sql) => sql`
+      SELECT circuit_id, service_type, download_mbps, upload_mbps, is_primary, static_ip_block::text AS block,
+             host(gateway) AS gateway, host(subnet_mask) AS mask, account_number, support_phone, contract_ends_at::text AS ends, monthly_cost::text AS cost
+      FROM isp_circuit WHERE id = ${asset.id}::uuid`);
+    expect(row).toMatchObject({
+      circuit_id: 'CKT-1001', service_type: 'fiber', download_mbps: 500, upload_mbps: 250, is_primary: true,
+      block: '203.0.113.8/29', gateway: '203.0.113.9', mask: '255.255.255.248', account_number: 'ACCT-42', support_phone: '555-0100', ends: '2028-03-31', cost: '99.95',
+    });
+  });
+
+  it('takes any real mask, and a gateway outside a routed block', async () => {
+    currentUser = ADMIN;
+    for (const mask of ['255.255.255.255', '255.255.255.252', '255.255.0.0', '0.0.0.0']) {
+      const response = await createAsset(req('POST', {
+        organizationId: IDS.orgAcme, nodeType: 'isp_circuit', name: `Acme ${mask}`,
+        detail: { static_ip_block: '203.0.113.8/29', gateway: '198.51.100.1', subnet_mask: mask },
+      }));
+      expect(response.status, `${mask}: ${await response.clone().text()}`).toBe(200);
+    }
+  });
+
+  it.each([
+    [{ static_ip_block: 'not a block' }, /format/],
+    [{ subnet_mask: '255.0.255.0' }, /subnet mask must be/],
+    [{ subnet_mask: '203.0.113.9' }, /subnet mask must be/],
+    [{ gateway: '203.0.113.8/29' }, /gateway is a single address/],
+  ])('refuses %j, and leaves no circuit behind', async (detail, sentence) => {
+    currentUser = ADMIN;
+    const refused = await createAsset(req('POST', {
+      organizationId: IDS.orgAcme, nodeType: 'isp_circuit', name: 'Acme Bad Circuit', detail,
+    }));
+    expect(refused.status).toBe(400);
+    expect(await message(refused)).toMatch(sentence);
+    const [left] = await su((sql) => sql<{ n: number }[]>`
+      SELECT count(*)::int AS n FROM asset_node WHERE name = 'Acme Bad Circuit'`);
+    expect(left!.n).toBe(0);
+  });
+});
+
 describe('a location’s address', () => {
   it('reads as one line, with the country only when it is not the default', () => {
     expect(siteAddress({
