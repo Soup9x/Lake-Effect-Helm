@@ -17,7 +17,7 @@
  * the caller a ticket when it lands. The caller sends `ssoTicket` where it used
  * to send `password` (see reauthCredentials()).
  */
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { CheckCircle2, KeyRound, Loader2 } from 'lucide-react';
 import { Button } from './ui/button';
 import { FieldHint, Input, Label } from './ui/field';
@@ -27,6 +27,7 @@ import {
   loadReauthOptions,
   type ReauthOptions,
 } from '@/lib/ui/sso-reauth';
+import { isStandalone } from '@/lib/ui/standalone';
 
 /** Load how this person can confirm, once `active` turns true. */
 export function useReauthOptions(active: boolean): ReauthOptions | null {
@@ -79,11 +80,17 @@ export function SsoConfirmButton({
   className?: string | undefined;
 }) {
   const [waiting, setWaiting] = useState(false);
+  // Only the installed app needs it: a browser notices the window closing.
+  const [cancellable, setCancellable] = useState(false);
+  const controller = useRef<AbortController | null>(null);
+  useEffect(() => () => controller.current?.abort(), []);
 
   const click = () => {
     // No await before confirmWithSso(): the window must open inside the click.
+    controller.current = new AbortController();
     setWaiting(true);
-    void confirmWithSso().then((outcome) => {
+    setCancellable(isStandalone());
+    void confirmWithSso(controller.current.signal).then((outcome) => {
       setWaiting(false);
       if (outcome.kind === 'ok') onConfirmed(outcome.ticket);
       else {
@@ -94,16 +101,28 @@ export function SsoConfirmButton({
   };
 
   return (
-    <Button
-      type="button"
-      variant="primary"
-      className={className ?? 'w-full'}
-      onClick={click}
-      disabled={disabled || waiting}
-    >
-      {waiting ? <Loader2 className="animate-spin" aria-hidden /> : <KeyRound aria-hidden />}
-      {waiting ? `Waiting for ${name}…` : `Confirm with ${name}`}
-    </Button>
+    <>
+      <Button
+        type="button"
+        variant="primary"
+        className={className ?? 'w-full'}
+        onClick={click}
+        disabled={disabled || waiting}
+      >
+        {waiting ? <Loader2 className="animate-spin" aria-hidden /> : <KeyRound aria-hidden />}
+        {waiting ? `Waiting for ${name}…` : `Confirm with ${name}`}
+      </Button>
+      {waiting && cancellable && (
+        <Button
+          type="button"
+          variant="secondary"
+          className={className ?? 'w-full'}
+          onClick={() => controller.current?.abort()}
+        >
+          Cancel
+        </Button>
+      )}
+    </>
   );
 }
 

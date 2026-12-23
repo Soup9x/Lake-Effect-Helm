@@ -6,12 +6,16 @@
  */
 import { useEffect, useState } from 'react';
 import { CheckCircle2, ShieldAlert } from 'lucide-react';
+import { isStandalone } from '@/lib/ui/standalone';
 import { REAUTH_CHANNEL, REAUTH_MESSAGE, type ReauthMessage } from '@/lib/ui/sso-reauth';
 
 export function ReauthDone({ ticket, ok, error }: { ticket: string; ok: boolean; error: string | null }) {
   const [closing, setClosing] = useState(false);
+  // In the installed app this may be Helm's only window, with no back button.
+  const [offerBack, setOfferBack] = useState(false);
 
   useEffect(() => {
+    setOfferBack(isStandalone() && !window.opener);
     const message: ReauthMessage = { type: REAUTH_MESSAGE, ticket, ok, error };
     try {
       window.opener?.postMessage(message, window.location.origin);
@@ -51,6 +55,9 @@ export function ReauthDone({ ticket, ok, error }: { ticket: string; ok: boolean;
             <p className="text-sm text-ink-muted">{error ?? 'The sign-in was not confirmed.'}</p>
             <p className="text-xs text-ink-faint">Close this window and try again from Helm.</p>
           </>
+        )}
+        {offerBack && (
+          <a href="/" className="inline-block text-sm text-brand underline-offset-4 hover:underline">Back to Helm</a>
         )}
       </div>
     </div>

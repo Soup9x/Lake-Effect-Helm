@@ -10,11 +10,20 @@ export const metadata: Metadata = {
   description: 'MSP documentation and credential platform',
   // A credential vault has no business in a search index or a link preview.
   robots: { index: false, follow: false, nocache: true },
+  /*
+   * The iPhone half of app/manifest.ts. 'black' keeps the page BELOW the
+   * status bar. The edge-to-edge alternative ('black-translucent' with
+   * viewportFit 'cover') leaves dead strips and wrong safe-area insets in
+   * Home Screen apps on iOS 26 and 27 (WebKit bugs 301994 and 313800).
+   */
+  appleWebApp: { capable: true, title: 'Helm', statusBarStyle: 'black' },
 };
 
 export const viewport: Viewport = {
   width: 'device-width',
   initialScale: 1,
+  // --color-nav-top: the browser's own bar runs into Helm's.
+  themeColor: '#121212',
 };
 
 /**
