@@ -73,9 +73,9 @@
     "drizzle-kit": "^0.31.11",
     "esbuild": "^0.28.2",
     "pdfjs-dist": "6.5.438",
-    "postcss": "^8.5.34",
+    "postcss": "^8.5.35",
     "tailwindcss": "^4.3.5",
-    "typescript": "^7.0.2",
+    "typescript": "^7.1.2",
     "vite": "^8.3.5",
     "vitest": "^4.1.12"
   },
